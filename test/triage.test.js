@@ -206,6 +206,10 @@ test('gap with nothing left: out until the next delivery, lost sales over tradin
   assert.equal(r.atRiskCents, 15960); // 8/h x $3.99 x 5 h
   assert.ok(r.reasons.includes("Nothing left from today's delivery → re-face with neighbouring lines and add to next order; out until Wed 16 Dec 06:00"));
   assert.ok(r.reasons.includes('Lost sales: ~$159.60 until the delivery (8 punnets/h × $3.99 × 5 trading h)'));
+  // Sold out after closing: the 06:00 delivery refills it before the 07:00 open.
+  const night = planGap({ product: products[0], products, batches: [], now: syd('2026-12-15 22:15'), store, slaMinutes: 30 });
+  assert.equal(night.atRiskCents, 0);
+  assert.equal(night.reasons[1], 'No lost sales: the delivery comes before the store opens');
 });
 
 test('gap with stock on hand: lost sales count trading hours only', () => {
@@ -221,6 +225,10 @@ test('gap with stock on hand: lost sales count trading hours only', () => {
   const closed = planGap({ product: products[0], products, now: syd('2026-12-15 22:15'), store, slaMinutes: 30 });
   assert.equal(closed.atRiskCents, 0);
   assert.deepEqual(closed.reasons, ['No lost sales while the store is closed']);
+  // Two minutes before closing the reason shows minutes, not "× 0 h".
+  const lastMinutes = planGap({ product: products[0], products, now: syd('2026-12-15 21:58'), store, slaMinutes: 30 });
+  assert.equal(lastMinutes.atRiskCents, 200); // 15 kg/h x $3.99 x 2/60 h
+  assert.deepEqual(lastMinutes.reasons, ['Lost sales: ~$2.00 while empty (15 kg/h × $3.99 × 2 min)']);
 });
 
 test("gap with only older stock on hand does not claim today's delivery", () => {

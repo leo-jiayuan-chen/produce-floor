@@ -236,6 +236,12 @@ export function chooseAssignee({ zoneId, zones, staff, shifts, openReports, now,
   };
 }
 
+/** Hours for a reason line; under six minutes reads as minutes, so it never shows "× 0 h". */
+function hoursText(hours, unit = 'h') {
+  if (hours >= 0.1) return `${formatNumber(Math.round(hours * 10) / 10)} ${unit}`;
+  return `${Math.max(1, Math.round(hours * 60))} ${unit.replace(/h$/, 'min')}`;
+}
+
 /**
  * How a gap will be closed and what it costs in lost sales.
  * With no stock left from today's delivery it is out until the next delivery
@@ -254,7 +260,7 @@ export function planGap({ product, products, batches, now, store, slaMinutes }) 
     const atRiskCents = roundCents(product.hourlyUnits * product.sellCents * hours);
     const text =
       hours > 0
-        ? `Lost sales: ~${formatCents(atRiskCents)} while empty (${perHour} × ${price} × ${formatNumber(Math.round(hours * 10) / 10)} h)`
+        ? `Lost sales: ~${formatCents(atRiskCents)} while empty (${perHour} × ${price} × ${hoursText(hours)})`
         : 'No lost sales while the store is closed';
     return { atRiskCents, text };
   };
@@ -269,7 +275,9 @@ export function planGap({ product, products, batches, now, store, slaMinutes }) 
         atRiskCents,
         reasons: [
           `Nothing left from today's delivery → re-face with neighbouring lines and add to next order; out until ${formatLocal(delivery, storeTimeZone(store))}`,
-          `Lost sales: ~${formatCents(atRiskCents)} until the delivery (${perHour} × ${price} × ${formatNumber(Math.round(hours * 10) / 10)} trading h)`,
+          hours > 0
+            ? `Lost sales: ~${formatCents(atRiskCents)} until the delivery (${perHour} × ${price} × ${hoursText(hours, 'trading h')})`
+            : 'No lost sales: the delivery comes before the store opens',
         ],
       };
     }
