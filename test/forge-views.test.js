@@ -87,6 +87,8 @@ test('the floor payload covers every zone and drops finished work', () => {
   const s = state();
   const f = floorView(s, { now: NOW });
   assert.equal(f.store.name, 'Demo Fresh Market');
+  assert.ok(f.floor.w > 0 && f.floor.d > 0);
+  for (const z of f.zones) assert.ok(z.plate.length === 4 && z.fixture.at.length === 4, z.id);
   assert.equal(f.zones.length, s.zones.length);
   const hazard = f.items.find((i) => i.type === 'hazard');
   assert.ok(Array.isArray(hazard.spot));

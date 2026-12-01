@@ -3,3 +3,4 @@
 export { handoverAction, markdownAction, recordDecisionAction, shrinkAction, zoneAction } from './forge/actions.js';
 export { onInstalled } from './forge/lifecycle.js';
 export { onIssueEvent } from './forge/trigger.js';
+export { floorHandler } from './forge/resolvers.js';

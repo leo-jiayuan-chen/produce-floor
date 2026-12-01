@@ -11,7 +11,7 @@ import { storeTimeZone } from '../domain/store.js';
 import { isOpen, isOverdue, isUnresolved, PRIORITIES } from '../domain/triage.js';
 import { formatLocal, MS_PER_DAY, minutesBetween, toDate } from '../domain/time.js';
 import { clockTime } from './adf.js';
-import { hazardSpot, productLook, zoneGeometry } from './layout.js';
+import { FLOOR, hazardSpot, productLook, zoneGeometry } from './layout.js';
 import { DECISION_LABELS, batchDecisions, reportDecisions } from './ops.js';
 import { findProduct } from './parse.js';
 
@@ -325,6 +325,7 @@ export function floorView(state, { now, config = {} }) {
   const openItems = items.filter((i) => i.status === 'open');
   return {
     store: { name: state.store.name, now: formatLocal(now, tz), clock: clockTime(now, state.store) },
+    floor: FLOOR,
     kpis: {
       atRisk: money(sumCents(items.map((i) => i.cents)) + sumCents(markdown.map((m) => m.cents))),
       open: openItems.length,

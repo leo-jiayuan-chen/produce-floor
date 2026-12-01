@@ -164,6 +164,13 @@ modules:
           type: string
           required: false
           description: done, restock, out_until_delivery, markdown30, markdown50, value_bag, juicing or dump. Empty takes the recommended one.
+  jira:globalPage:
+    - key: produce-floor
+      title: Produce floor
+      layout: blank
+      resource: floor-ui
+      resolver:
+        function: floorResolver
   trigger:
     - key: pd-installed
       function: onInstalled
@@ -191,12 +198,21 @@ modules:
       handler: index.onInstalled
     - key: onIssueEvent
       handler: index.onIssueEvent
+    - key: floorResolver
+      handler: index.floorHandler
+resources:
+  - key: floor-ui
+    path: static/floor/dist
 permissions:
   scopes:
     - storage:app
     - read:jira-work
     - write:jira-work
     - read:jira-user
+    - manage:jira-configuration
+  content:
+    styles:
+      - unsafe-inline
 app:
   runtime:
     name: nodejs24.x
