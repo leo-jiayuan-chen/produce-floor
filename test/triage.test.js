@@ -328,6 +328,14 @@ test('related: same zone and product, different type, any age', () => {
   assert.ok(r.reasons.includes('Related open items for this product in Berries & Stone Fruit: R-7 (damaged)'));
 });
 
+test('related and duplicates ignore reports created after now', () => {
+  const later = existing('R-8', { type: 'damaged', zoneId: 'z-berries', productId: 'strawberry', qty: 3, grade: 'B' }, -30);
+  const laterGap = existing('R-9', { ...berryGap }, -5);
+  const r = triage(report({ ...berryGap, now: PEAK }), ctx(PEAK, { openReports: [later, laterGap] }));
+  assert.deepEqual(r.relatedIds, []);
+  assert.equal(r.duplicateOf, null);
+});
+
 // ---------------------------------------------------------------- assignee
 
 const assign = (now, zoneId, openReports = [], excludeId) => chooseAssignee({ zoneId, zones, staff, shifts, openReports, now, store, excludeId });
@@ -415,6 +423,9 @@ test('bumpPriority moves one step and never past the cap', () => {
   assert.equal(bumpPriority('P2', 'P2'), 'P2');
   assert.equal(bumpPriority('P4', 'P2'), 'P3');
   assert.equal(bumpPriority('P2', 'P1'), 'P1');
+  // Already more urgent than the cap: left alone, never lowered.
+  assert.equal(bumpPriority('P1', 'P2'), 'P1');
+  assert.equal(bumpPriority('P2', 'P3'), 'P2');
 });
 
 test('activePeakWindow', () => {

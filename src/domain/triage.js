@@ -103,14 +103,14 @@ export function validateReport(report, { products, zones }) {
 }
 
 /**
- * One step more urgent, never above `cap`.
+ * One step more urgent, never above `cap`, and never less urgent than it was.
  * @param {Priority} priority
  * @param {Priority} cap
  * @returns {Priority}
  */
 export function bumpPriority(priority, cap) {
   const index = PRIORITIES.indexOf(priority);
-  return /** @type {Priority} */ (PRIORITIES[Math.max(PRIORITIES.indexOf(cap), index - 1)]);
+  return /** @type {Priority} */ (PRIORITIES[Math.min(index, Math.max(PRIORITIES.indexOf(cap), index - 1))]);
 }
 
 /**
@@ -157,13 +157,15 @@ export function findDuplicates(report, openReports, now, settings) {
   const at = toDate(now).getTime();
   const windowMinutes = settings.duplicateWindowMinutes[report.type];
   const sameProduct = (r) => report.type === 'hazard' || !report.productId || r.productId === report.productId;
-  const candidates = openReports.filter((r) => r.id !== report.id && isUnresolved(r) && r.zoneId === report.zoneId);
+  // Reports created after `now` did not exist yet (replaying an earlier moment).
+  const candidates = openReports.filter(
+    (r) => r.id !== report.id && isUnresolved(r) && r.zoneId === report.zoneId && toDate(r.createdAt).getTime() <= at,
+  );
   const chronological = (a, b) => toDate(a.createdAt).getTime() - toDate(b.createdAt).getTime() || byString(a.id, b.id);
   const duplicates = candidates
     .filter((r) => {
       if (r.type !== report.type || !sameProduct(r)) return false;
       const age = (at - toDate(r.createdAt).getTime()) / 60_000;
-      if (age < 0) return false;
       if (age <= windowMinutes) return true;
       return r.status === 'waiting' && Boolean(r.expectedDeliveryAt) && at < toDate(/** @type {string} */ (r.expectedDeliveryAt)).getTime();
     })
