@@ -35,14 +35,26 @@ modules:
       function: onInstalled
       events:
         - avi:forge:installed:app
+    - key: pd-issue-events
+      function: onIssueEvent
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
   function:
     - key: messageLogger
       handler: index.messageLogger
     - key: onInstalled
       handler: index.onInstalled
+    - key: onIssueEvent
+      handler: index.onIssueEvent
 permissions:
   scopes:
     - storage:app
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
 app:
   runtime:
     name: nodejs24.x

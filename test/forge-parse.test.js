@@ -1,0 +1,103 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createDemoStore } from '../src/domain/seed.js';
+import { triage } from '../src/domain/triage.js';
+import { findProduct, missingFields, reportFromPanel, reportFromRequest, reportFromText } from '../src/forge/parse.js';
+
+const NOW = '2026-12-02T03:15:00.000Z';
+const ctx = createDemoStore({ now: NOW });
+
+test('a full damage report parses from plain text and triages', () => {
+  const { report, missing } = reportFromText('6 punnets of strawberries gone mouldy in the berry chiller', ctx);
+  assert.deepEqual(missing, []);
+  assert.equal(report.type, 'damaged');
+  assert.equal(report.productId, 'strawberry');
+  assert.equal(report.zoneId, 'z-berries');
+  assert.equal(report.qty, 6);
+  assert.equal(report.grade, 'C');
+  const out = triage({ id: 'PD-1', createdAt: NOW, ...report }, { ...ctx, now: NOW });
+  assert.equal(out.priority, 'P2');
+});
+
+test('an explicit grade and a decimal quantity win over word hints', () => {
+  const { report } = reportFromText('Bananas split, 4,5 kg, grade a', ctx);
+  assert.equal(report.productId, 'banana');
+  assert.equal(report.qty, 4.5);
+  assert.equal(report.grade, 'A');
+});
+
+test('pack sizes in product names are not read as the quantity', () => {
+  const { report } = reportFromText('Salad Mix 200 g bags squashed, 3 bags', ctx);
+  assert.equal(report.productId, 'salad-bag');
+  assert.equal(report.qty, 3);
+  assert.equal(report.grade, undefined);
+  assert.deepEqual(reportFromText('Salad Mix 200 g squashed', ctx).missing, ['how much (quantity)', 'how bad (grade A cosmetic, B soft, C mould or rot)']);
+});
+
+test('gaps, price tags and hazards each get their own fields', () => {
+  const gap = reportFromText('Avocado gap, 3 facings empty', ctx);
+  assert.deepEqual(gap.missing, []);
+  assert.equal(gap.report.type, 'gap');
+  assert.equal(gap.report.facingsEmpty, 3);
+
+  const price = reportFromText('Mandarins ticket shows the wrong price', ctx);
+  assert.equal(price.report.type, 'price');
+  assert.equal(price.report.issue, 'wrong_price');
+  assert.equal(reportFromText('No price tag on the lemons', ctx).report.issue, 'missing');
+  assert.equal(reportFromText('Label for the wrong product on cos', ctx).report.issue, 'wrong_product');
+
+  const hazard = reportFromText('Water on the floor by the leafy greens, slippery', ctx);
+  assert.deepEqual(hazard.missing, []);
+  assert.equal(hazard.report.type, 'hazard');
+  assert.equal(hazard.report.zoneId, 'z-leafy');
+  assert.equal(hazard.report.kind, 'wet_floor');
+  assert.equal(hazard.report.productId, undefined);
+  assert.equal(reportFromText('Broken crate in front of the potatoes', ctx).report.kind, 'broken_crate');
+});
+
+test('leaking punnets are damage, not a wet floor', () => {
+  const { report } = reportFromText('Blueberries leaking, 4 punnets', ctx);
+  assert.equal(report.type, 'damaged');
+  assert.equal(report.grade, 'C');
+});
+
+test('the longest product name wins', () => {
+  assert.equal(findProduct('cherry tomatoes split', ctx.products).id, 'cherry-tomato');
+  assert.equal(findProduct('cherries bruised', ctx.products).id, 'cherry');
+  assert.equal(findProduct('baby spinach bags', ctx.products).id, 'spinach-bag');
+  assert.equal(findProduct('english spinach', ctx.products).id, 'spinach');
+  assert.equal(findProduct('sweet potatoes', ctx.products).id, 'sweet-potato');
+  assert.equal(findProduct('watermelon quarter', ctx.products).id, 'watermelon');
+  assert.equal(findProduct('nothing here', ctx.products), undefined);
+});
+
+test('vague text lists what is missing in plain words', () => {
+  assert.deepEqual(reportFromText('Something is off in aisle 3', ctx).missing, ['what happened (damaged stock, empty gap, price tag or hazard)']);
+  assert.deepEqual(reportFromText('Price tag missing', ctx).missing, ['where on the floor', 'which product']);
+  assert.deepEqual(reportFromText('Spill somewhere', ctx).missing, ['where on the floor']);
+});
+
+test('panel values are coerced and fill the zone from the product', () => {
+  const { report, missing } = reportFromPanel({ report: { type: 'damaged', productId: 'gala', qty: '2.5', grade: 'B', junk: 1 } }, ctx);
+  assert.deepEqual(missing, []);
+  assert.deepEqual(report, { type: 'damaged', productId: 'gala', qty: 2.5, grade: 'B', zoneId: 'z-apples' });
+  assert.deepEqual(missingFields({ type: 'gap', zoneId: 'z-apples', productId: 'gala', facingsEmpty: 1.5 }, ctx), ['facingsEmpty must be a positive integer']);
+});
+
+test('the panel wins, and text only fills what the panel left out', () => {
+  const full = reportFromRequest({ panel: { type: 'price', zoneId: 'z-citrus', productId: 'lemon', issue: 'missing' }, text: 'mouldy bananas' }, ctx);
+  assert.equal(full.source, 'panel');
+  assert.equal(full.report.productId, 'lemon');
+
+  const partial = reportFromRequest({ panel: { type: 'damaged', zoneId: 'z-berries', productId: 'strawberry' }, text: 'Strawberries 6 punnets mouldy' }, ctx);
+  assert.equal(partial.source, 'panel+text');
+  assert.deepEqual(partial.missing, []);
+  assert.equal(partial.report.qty, 6);
+
+  const clash = reportFromRequest({ panel: { type: 'gap', zoneId: 'z-berries', productId: 'strawberry' }, text: 'Strawberries 6 punnets mouldy grade c' }, ctx);
+  assert.equal(clash.report.type, 'gap');
+  assert.equal(clash.report.grade, undefined);
+  assert.deepEqual(clash.missing, []);
+
+  assert.equal(reportFromRequest({ text: 'Avocado gap' }, ctx).source, 'text');
+});

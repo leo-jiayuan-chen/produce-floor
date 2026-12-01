@@ -1,0 +1,161 @@
+// Thin Jira REST helpers. Everything runs as the app unless a caller passes
+// asUser explicitly (project setup).
+
+import api, { route } from '@forge/api';
+
+export const TRIAGE_PROPERTY = 'produce-desk-triage';
+export const APP_UUID = '59b3e92b-2148-4148-80f9-745e60c6decb';
+
+export class JiraError extends Error {
+  constructor(what, status, body) {
+    super(`${what} failed (${status}): ${String(body).slice(0, 300)}`);
+    this.status = status;
+  }
+}
+
+const json = { Accept: 'application/json', 'Content-Type': 'application/json' };
+
+async function call(what, path, { method = 'GET', body, as = 'app' } = {}) {
+  const client = as === 'user' ? api.asUser() : api.asApp();
+  const res = await client.requestJira(path, {
+    method,
+    headers: json,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  if (res.status === 204) return null;
+  const textBody = await res.text();
+  if (!res.ok) throw new JiraError(what, res.status, textBody);
+  return textBody ? JSON.parse(textBody) : null;
+}
+
+export function getIssue(key) {
+  return call('Read issue', route`/rest/api/3/issue/${key}?fields=summary,description,created,project,status,priority,reporter,assignee,issuetype`);
+}
+
+export async function listIssuePropertyKeys(key) {
+  const out = await call('List issue properties', route`/rest/api/3/issue/${key}/properties`);
+  return (out?.keys ?? []).map((k) => k.key);
+}
+
+export async function getIssueProperty(key, propertyKey) {
+  try {
+    const out = await call('Read issue property', route`/rest/api/3/issue/${key}/properties/${propertyKey}`);
+    return out?.value;
+  } catch (e) {
+    if (e instanceof JiraError && e.status === 404) return undefined;
+    throw e;
+  }
+}
+
+export function setIssueProperty(key, propertyKey, value) {
+  return call('Write issue property', route`/rest/api/3/issue/${key}/properties/${propertyKey}`, { method: 'PUT', body: value });
+}
+
+/**
+ * The value the portal panel stored on the request. Jira keeps it as an issue
+ * property; the key carries the app id, so look for that and for our marker.
+ */
+export async function findPanelValue(key) {
+  const keys = (await listIssuePropertyKeys(key)).filter((k) => k !== TRIAGE_PROPERTY);
+  const ours = keys.filter((k) => k.includes(APP_UUID) || k.includes('produce-desk'));
+  for (const k of [...ours, ...keys.filter((k) => !ours.includes(k))]) {
+    const value = await getIssueProperty(key, k);
+    const v = value?.report ?? value;
+    if (value && (value.pd === 1 || (v && typeof v === 'object' && typeof v.type === 'string' && (v.zoneId || v.productId)))) {
+      return { propertyKey: k, value };
+    }
+  }
+  return null;
+}
+
+/** Comment with an ADF body. Internal notes are hidden from the JSM customer. */
+export function addComment(key, body, { internal = true } = {}) {
+  return call('Add comment', route`/rest/api/3/issue/${key}/comment`, {
+    method: 'POST',
+    body: { body, properties: [{ key: 'sd.public.comment', value: { internal } }] },
+  });
+}
+
+let priorityCache = null;
+
+/** Priority id by name (case-insensitive), from the site's priority list. */
+export async function priorityIdByName(name) {
+  if (!priorityCache) {
+    let list;
+    try {
+      const page = await call('List priorities', route`/rest/api/3/priority/search?maxResults=50`);
+      list = page?.values ?? [];
+    } catch {
+      list = await call('List priorities', route`/rest/api/3/priority`);
+    }
+    priorityCache = list.map((p) => ({ id: p.id, name: String(p.name) }));
+  }
+  const want = name.toLowerCase();
+  return priorityCache.find((p) => p.name.toLowerCase() === want)?.id ?? null;
+}
+
+export async function setPriority(key, name) {
+  const id = await priorityIdByName(name);
+  if (!id) throw new JiraError('Set priority', 404, `no priority named ${name}`);
+  const body = { fields: { priority: { id } } };
+  try {
+    await call('Set priority', route`/rest/api/3/issue/${key}?notifyUsers=false`, { method: 'PUT', body });
+  } catch (e) {
+    // Priority can be missing from the request type's screen; the app may still set it.
+    if (!(e instanceof JiraError) || e.status !== 400) throw e;
+    await call('Set priority', route`/rest/api/3/issue/${key}?notifyUsers=false&overrideScreenSecurity=true`, { method: 'PUT', body });
+  }
+  return id;
+}
+
+export function assignIssue(key, accountId) {
+  return call('Assign issue', route`/rest/api/3/issue/${key}/assignee`, { method: 'PUT', body: { accountId } });
+}
+
+/** Move the issue to the first transition that lands in a Done status. */
+export async function closeIssue(key) {
+  const out = await call('List transitions', route`/rest/api/3/issue/${key}/transitions`);
+  const t = (out?.transitions ?? []).find((x) => x.to?.statusCategory?.key === 'done');
+  if (!t) return null;
+  await call('Close issue', route`/rest/api/3/issue/${key}/transitions`, { method: 'POST', body: { transition: { id: t.id } } });
+  return t.to.name;
+}
+
+export async function listServiceDesks(as = 'user') {
+  const out = await call('List service projects', route`/rest/api/3/project/search?typeKey=service_desk&maxResults=50`, { as });
+  return (out?.values ?? []).map((p) => ({ id: p.id, key: p.key, name: p.name }));
+}
+
+export async function myself(as = 'user') {
+  return call('Read current user', route`/rest/api/3/myself`, { as });
+}
+
+export async function createServiceProject({ key, name, leadAccountId }) {
+  const templates = [
+    'com.atlassian.servicedesk:simplified-general-service-desk-it',
+    'com.atlassian.servicedesk:simplified-general-service-desk',
+    'com.atlassian.servicedesk:simplified-it-service-management',
+  ];
+  let last;
+  for (const projectTemplateKey of templates) {
+    try {
+      return await call('Create project', route`/rest/api/3/project`, {
+        method: 'POST',
+        as: 'user',
+        body: { key, name, projectTypeKey: 'service_desk', projectTemplateKey, leadAccountId, assigneeType: 'UNASSIGNED' },
+      });
+    } catch (e) {
+      last = e;
+      if (!(e instanceof JiraError) || e.status !== 400 || !/template/i.test(e.message)) throw e;
+    }
+  }
+  throw last;
+}
+
+export async function getProject(idOrKey, as = 'app') {
+  return call('Read project', route`/rest/api/3/project/${idOrKey}`, { as });
+}
+
+export async function assignableUsers(projectKey) {
+  return call('List assignable users', route`/rest/api/3/user/assignable/search?project=${projectKey}&maxResults=50`);
+}
