@@ -135,18 +135,18 @@ test('grade A and B stock is never dumped; ungraded stock is dumped only when ex
 
 test('estimateOption: recovery = qty x sell x (1 - discount) x sell-through, rounded to cents', () => {
   const md30 = estimateOption({ product: orange, qty: 5, option: { action: 'markdown', discountPct: 30 } });
-  assert.equal(md30.recoveredCents, 838); // 1995 x 0.7 x 0.6 = 837.9
+  assert.equal(md30.recoveredCents, 908); // 1995 x 0.7 x 0.65 = 907.725
   assert.equal(md30.costCents, 900);
-  assert.equal(md30.shrinkCents, 62);
+  assert.equal(md30.shrinkCents, 0);
   assert.equal(md30.sellValueCents, 1995);
-  assert.equal(md30.marginGivenUpCents, 1157);
+  assert.equal(md30.marginGivenUpCents, 1087);
   assert.equal(md30.destination, 'markdown_area');
   const md50 = estimateOption({ product: orange, qty: 5, option: { action: 'markdown', discountPct: 50 } });
   assert.equal(md50.recoveredCents, 848); // 1995 x 0.5 x 0.85 = 847.875
   // Soft (grade B) stock barely moves at 30% off: sell-through x 0.7.
   const md30b = estimateOption({ product: orange, qty: 5, grade: 'B', option: { action: 'markdown', discountPct: 30 } });
-  assert.equal(md30b.recoveredCents, 587); // 1995 x 0.7 x 0.42 = 586.53
-  assert.equal(md30b.sellThrough, 0.42);
+  assert.equal(md30b.recoveredCents, 635); // 1995 x 0.7 x 0.455 = 635.43
+  assert.equal(md30b.sellThrough, 0.455);
   const bag = estimateOption({ product: orange, qty: 5, option: { action: 'value_bag' } });
   assert.deepEqual([bag.bags, bag.bagPriceCents, bag.recoveredCents], [5, 199, 796]);
   const juice = estimateOption({ product: orange, qty: 5, option: { action: 'juicing' } });
@@ -163,10 +163,14 @@ test('estimateOption rejects bad input', () => {
 });
 
 test('recommendation picks the allowed option with the highest expected recovery', () => {
-  // Oranges: markdown 50% (8.48) beats 30% (8.38), value bags (7.96) and juicing (4.49).
+  // Grade A oranges: markdown 30% (9.08) beats 50% (8.48), value bags (7.96) and juicing (4.49).
   const orangeRec = recommendDisposition({ product: orange, qty: 5, grade: 'A' });
-  assert.equal(orangeRec.key, 'markdown50');
-  assert.equal(orangeRec.reason, 'Recommend markdown 50%: recovers ~$8.48 of $9.00 cost (85% expected sell-through)');
+  assert.equal(orangeRec.key, 'markdown30');
+  assert.equal(orangeRec.reason, 'Recommend markdown 30%: recovers ~$9.08 of $9.00 cost (65% expected sell-through)');
+  // Soft (grade B) oranges barely move at 30% off (6.35), so 50% off wins.
+  const softRec = recommendDisposition({ product: orange, qty: 5, grade: 'B' });
+  assert.equal(softRec.key, 'markdown50');
+  assert.equal(softRec.reason, 'Recommend markdown 50%: recovers ~$8.48 of $9.00 cost (85% expected sell-through)');
   // Potatoes: 10 x $1.99 value bags (15.92) beat both markdowns; recovery above cost means no shrink.
   const potatoRec = recommendDisposition({ product: potato, qty: 10, grade: 'A' });
   assert.equal(potatoRec.key, 'value_bag');
@@ -179,6 +183,13 @@ test('recommendation picks the allowed option with the highest expected recovery
   // With store sell-through where 30% off sells well, markdown 30% wins.
   const store = { settings: { sellThrough: { markdown30: 0.9 } } };
   assert.equal(recommendDisposition({ product: strawberry, qty: 10, grade: 'A', store }).key, 'markdown30');
+});
+
+test('by default a light mark (grade A) gets 30% off and soft stock (grade B) gets 50% off', () => {
+  for (const product of [spinach, strawberry, broccoli, avocado]) {
+    assert.equal(recommendDisposition({ product, qty: 3, grade: 'A' }).key, 'markdown30', `${product.id} grade A`);
+    assert.equal(recommendDisposition({ product, qty: 3, grade: 'B' }).key, 'markdown50', `${product.id} grade B`);
+  }
 });
 
 test('a recovery tie goes to the option that clears more stock (markdown 50% first)', () => {

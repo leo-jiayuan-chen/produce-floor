@@ -99,8 +99,8 @@ test('markdown list: expired, last day, one day left, and two days left on a fra
   assert.equal(mon.daysOnShelf, 1);
   assert.equal(mon.daysRemaining, 2);
   assert.equal(mon.atRiskCents, 1440);
-  assert.equal(mon.recoveredCents, 1008); // 8 x 300 x 0.7 x 0.6
-  assert.equal(mon.shrinkCents, 432);
+  assert.equal(mon.recoveredCents, 1092); // 8 x 300 x 0.7 x 0.65
+  assert.equal(mon.shrinkCents, 348);
   assert.equal(mon.daysToSell, null);
   // Sorted by $ at risk, largest first.
   assert.deepEqual(list.map((i) => i.atRiskCents), [...list.map((i) => i.atRiskCents)].sort((a, b) => b - a));

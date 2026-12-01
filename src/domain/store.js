@@ -72,7 +72,7 @@ export const DEFAULT_SETTINGS = deepFreeze({
     { days: [0], start: '08:00', end: '20:00' },
   ],
   delivery: { days: [0, 1, 2, 3, 4, 5, 6], time: '06:00' },
-  sellThrough: { markdown30: 0.6, markdown50: 0.85, value_bag: 0.8, juicing: 0.75 },
+  sellThrough: { markdown30: 0.65, markdown50: 0.85, value_bag: 0.8, juicing: 0.75 },
   gradeBMarkdown30Factor: 0.7,
   valueBag: { tiersCents: [199, 299], kgPerBag: 1, minDiscount: 0.3 },
   juicing: { bagPriceCents: 299, kgPerBag: 2 },
