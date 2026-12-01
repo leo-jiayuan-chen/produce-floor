@@ -153,7 +153,7 @@ function renderHeader() {
 }
 
 function renderAlerts() {
-  $('#alerts').innerHTML = D.items.filter((i) => i.n === 1 && i.status === 'open' && !i.duplicateOf).map((i) => `
+  $('#alerts').innerHTML = D.items.filter((i) => i.n === 1 && i.status === 'open' && !i.heldBack).map((i) => `
     <div class="alert" role="alert">
       ${icon('i-p1', 'big')}
       <div class="alert-t"><b>P1 ${TYPE[i.type].label} · ${esc(itemTitle(i))}</b><span>${esc(ZONE(i.zone).name)}${i.note ? ` · ${esc(i.note)}` : ''}</span></div>

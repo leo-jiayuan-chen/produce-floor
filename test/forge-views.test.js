@@ -101,6 +101,33 @@ test('a suspected duplicate stays on the map, tagged, without counting its stock
   assert.ok(h.openByZone.some((g) => g.items.some((t) => t.startsWith('R-9001') && t.includes(`possible duplicate of ${straw.id}`))));
 });
 
+test('once the original is closed, a suspected duplicate counts, alerts and shows on the map like any report', () => {
+  const s = state();
+  const straw = s.reports.find((r) => r.productId === 'strawberry' && r.source === 'demo');
+  const hazard = s.reports.find((r) => r.type === 'hazard' && r.source === 'demo');
+  const close = (r) => ({ ...r, status: 'done', resolvedAt: NOW, resolvedBy: 'S01' });
+  const strawDup = { ...straw, id: 'R-9001', createdAt: NOW, duplicateOf: straw.id };
+  const hazardDup = { ...hazard, id: 'R-9002', createdAt: NOW, duplicateOf: hazard.id };
+  const open = { ...s, reports: [...s.reports, strawDup, hazardDup] };
+  const closed = { ...s, reports: [...s.reports.map((r) => (r === straw || r === hazard ? close(r) : r)), strawDup, hazardDup] };
+
+  const fOpen = floorView(open, { now: NOW });
+  const fClosed = floorView(closed, { now: NOW });
+  const item = (f, id) => f.items.find((i) => i.id === id);
+  // While the original is open the duplicate is held back.
+  assert.equal(item(fOpen, 'R-9001').counted, 0);
+  assert.equal(item(fOpen, 'R-9002').spot, null);
+  assert.equal(item(fOpen, 'R-9002').heldBack, true);
+  // Once it is closed the duplicate stands on its own, still tagged.
+  assert.equal(item(fClosed, 'R-9001').counted, strawDup.atRiskCents);
+  assert.ok(item(fClosed, 'R-9002').spot);
+  assert.equal(item(fClosed, 'R-9002').heldBack, false);
+  assert.equal(item(fClosed, 'R-9002').duplicateOf, hazard.issueKey ?? hazard.id);
+  const z = zoneView(closed, { now: NOW, zone: straw.zoneId });
+  const zNoDup = zoneView({ ...closed, reports: closed.reports.filter((r) => r !== strawDup) }, { now: NOW, zone: straw.zoneId });
+  assert.equal(z.atRisk.cents, zNoDup.atRisk.cents + strawDup.atRiskCents);
+});
+
 test('quantities on their own carry the unit, also for products sold each', () => {
   const base = state();
   // Six heads of cos lettuce delivered four days ago: last day on the shelf.

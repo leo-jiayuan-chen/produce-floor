@@ -72,6 +72,17 @@ test('a suspected duplicate closes as a duplicate first, with no second write-of
   assert.deepEqual(reportDecisions(closed, dup).map((d) => d.key), ['dump', 'duplicate']);
 });
 
+test('acting on a suspected duplicate as a report of its own clears the duplicate link', () => {
+  const s = state();
+  const gap = s.samples.find((r) => r.type === 'gap');
+  const dup = { ...gap, id: 'R-9003', duplicateOf: gap.id };
+  s.reports.push(dup);
+  const out = decideReport(s, { ref: 'R-9003', decision: 'restock', by: 'S01', at: NOW });
+  assert.equal(out.report.duplicateOf, undefined);
+  const asDup = decideReport(s, { ref: 'R-9003', decision: 'duplicate', by: 'S01', at: NOW });
+  assert.equal(asDup.report.duplicateOf, gap.id);
+});
+
 test('a gap can be parked until the delivery and later restocked', () => {
   const s = state();
   const gap = s.samples.find((r) => r.type === 'gap');

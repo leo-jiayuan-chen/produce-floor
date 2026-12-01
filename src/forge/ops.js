@@ -116,6 +116,8 @@ export function decideReport(state, { ref, decision, by, at, ledgerId }) {
   } else {
     next = { ...report, status: 'done', resolvedAt: when, resolvedBy: by };
   }
+  // Acting on it as a report of its own settles that it was not a duplicate.
+  if (chosen.key !== 'duplicate') delete next.duplicateOf;
   next.decision = chosen.key;
   return { report: next, ledgerEntry, decision: chosen.key, label: chosen.label };
 }

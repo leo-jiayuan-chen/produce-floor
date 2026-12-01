@@ -31,8 +31,18 @@ const duplicateRef = (state, r) => {
   const original = state.reports.find((x) => x.id === r.duplicateOf);
   return original ? refOf(original) : r.duplicateOf;
 };
-/** Stock or sales at risk, counted once: a suspected duplicate adds nothing. */
-const countedCents = (r) => (r.duplicateOf ? 0 : r.atRiskCents ?? 0);
+/**
+ * A suspected duplicate whose original is still open: listed and tagged, but
+ * not counted, alerted or pinned a second time. Once the original is closed
+ * the duplicate stands on its own.
+ */
+const heldBack = (state, r) => {
+  if (!r.duplicateOf) return false;
+  const original = state.reports.find((x) => x.id === r.duplicateOf);
+  return Boolean(original && isUnresolved(original));
+};
+/** Stock or sales at risk, counted once. */
+const countedCents = (state, r) => (heldBack(state, r) ? 0 : r.atRiskCents ?? 0);
 /** A quantity on its own, with the unit even for products sold each ("6 each"). */
 const qtyText = (qty, unit) => (unit === 'each' ? `${formatNumber(qty)} each` : formatQty(qty, unit));
 const staffName = (state, id) => (id ? state.staff.find((s) => s.id === id)?.name ?? id : null);
@@ -240,7 +250,7 @@ export function zoneView(state, { now, zone }) {
     code: zoneGeometry(z).code,
     openCount: open.length,
     overdueCount: open.filter((r) => isOverdue(r, now)).length,
-    atRisk: money(sumCents(items.map(countedCents)) + sumCents(md.map((i) => i.atRiskCents))),
+    atRisk: money(sumCents(items.map((r) => countedCents(state, r))) + sumCents(md.map((i) => i.atRiskCents))),
     items: items.map((r) => reportRow(state, r, now)),
     nearExpiry: md.map((i) => markdownRow(state, i)),
   };
@@ -277,12 +287,13 @@ export function floorView(state, { now, config = {} }) {
       who: r.assigneeId ?? null,
       due,
       cents: r.atRiskCents ?? 0,
-      counted: countedCents(r),
+      counted: countedCents(state, r),
       centsKind: r.atRiskKind ?? null,
       reasons: r.reasons ?? [],
       decisions,
       duplicateOf: duplicateRef(state, r),
-      spot: r.type === 'hazard' && !r.duplicateOf ? hazardSpot(geo) : null,
+      heldBack: heldBack(state, r),
+      spot: r.type === 'hazard' && !heldBack(state, r) ? hazardSpot(geo) : null,
     };
   });
   const markdown = md.map((i) => ({
