@@ -94,7 +94,7 @@ const days = (n, word = 'day') => `${n} ${word}${n === 1 ? '' : 's'}`;
  * @property {string} receivedAt
  * @property {number} daysOnShelf
  * @property {number} daysRemaining
- * @property {number|null} daysToSell regular-price stock ahead of and including this batch / daily sales
+ * @property {number|null} daysToSell for a slow seller: regular-price stock on the shelf / daily sales, at the point it was flagged
  * @property {'expired'|'near_expiry'|'slow_seller'} reason
  * @property {Option} option
  * @property {number} atRiskCents qty x cost
@@ -104,12 +104,26 @@ const days = (n, word = 'day') => `${n} ${word}${n === 1 ? '' : 's'}`;
  */
 
 /**
+ * Days of stock for display, rounded to 0.1 but never shown at or below the
+ * days left when the real figure is above them.
+ * @param {number} exact
+ * @param {number} remaining
+ */
+function shownDays(exact, remaining) {
+  const rounded = Math.round(exact * 10) / 10;
+  return rounded <= remaining ? Math.ceil(exact * 10 - 1e-9) / 10 : rounded;
+}
+
+/**
  * Today's markdown list: every batch that is past shelf life, near expiry, or
  * will not sell through in time, sorted by $ at risk (largest first).
  *
  * Sell-through is checked first-in-first-out per product: a batch waits behind
- * the older regular-price stock of the same product. Batches flagged for
- * markdown move to the markdown area and stop counting against the shelf.
+ * the older regular-price stock of the same product. When the regular-price
+ * stock on the shelf will not sell before the newest batch runs out of days,
+ * the oldest batches are marked down first until the rest sells in time.
+ * Batches flagged for markdown move to the markdown area and stop counting
+ * against the shelf.
  * @param {{batches: Batch[], products: Product[], now: Date|string|number, store?: Partial<Store>}} args
  * @returns {MarkdownItem[]}
  */
@@ -130,34 +144,8 @@ export function markdownList({ batches, products, now, store }) {
     if (!product) continue;
     const perDay = dailyUnits(product, hoursPerDay);
     list.sort((a, b) => toDate(a.receivedAt).getTime() - toDate(b.receivedAt).getTime() || (a.batchId < b.batchId ? -1 : 1));
-    let shelfQty = 0;
-    for (const batch of list) {
-      const onShelf = daysOnShelf(batch, now, store);
-      const remaining = product.shelfLifeDays - onShelf;
-      const rule = dateRule(remaining, product);
-      let reason;
-      let option;
-      let daysToSell = null;
-      let text;
-      if (rule) {
-        ({ reason, option } = rule);
-        text =
-          reason === 'expired'
-            ? `Past shelf life by ${days(-remaining)} → dump`
-            : remaining === EARLY_MARKDOWN_DAYS
-              ? `Near expiry: ${days(remaining)} left on a fragile line → ${optionLabel(option)}`
-              : `Near expiry: ${remaining === 0 ? 'last day' : `${days(remaining)} left`} → ${optionLabel(option)}`;
-      } else {
-        shelfQty += batch.qty;
-        daysToSell = Math.round((shelfQty / perDay) * 10) / 10;
-        if (!(shelfQty / perDay > remaining)) continue;
-        shelfQty -= batch.qty;
-        reason = 'slow_seller';
-        option = { action: 'markdown', discountPct: 30 };
-        text =
-          `Slow seller: ${formatNumber(daysToSell)} days of stock at ${formatRate(perDay, product.unit, 'day')}, ` +
-          `${days(remaining)} left → ${optionLabel(option)}`;
-      }
+    /** @param {Batch} batch @param {number} onShelf @param {number} remaining @param {MarkdownItem['reason']} reason @param {Option} option @param {number|null} daysToSell @param {string} text */
+    const add = (batch, onShelf, remaining, reason, option, daysToSell, text) => {
       const estimate = estimateOption({ product, qty: batch.qty, option, store });
       items.push({
         batchId: batch.batchId,
@@ -170,13 +158,46 @@ export function markdownList({ batches, products, now, store }) {
         daysOnShelf: onShelf,
         daysRemaining: remaining,
         daysToSell,
-        reason: /** @type {MarkdownItem['reason']} */ (reason),
-        option: /** @type {Option} */ (option),
+        reason,
+        option,
         atRiskCents: roundCents(batch.qty * product.costCents),
         recoveredCents: estimate.recoveredCents,
         shrinkCents: estimate.shrinkCents,
         text: `${formatQty(batch.qty, product.unit)} ${product.name}: ${text}`,
       });
+    };
+    /** @type {{batch: Batch, onShelf: number, remaining: number}[]} regular-price batches on the shelf, oldest first */
+    const regular = [];
+    let shelfQty = 0;
+    for (const batch of list) {
+      const onShelf = daysOnShelf(batch, now, store);
+      const remaining = product.shelfLifeDays - onShelf;
+      const rule = dateRule(remaining, product);
+      if (rule) {
+        const text =
+          rule.reason === 'expired'
+            ? `Past shelf life by ${days(-remaining)} → dump`
+            : remaining === EARLY_MARKDOWN_DAYS
+              ? `Near expiry: ${days(remaining)} left on a fragile line → ${optionLabel(rule.option)}`
+              : `Near expiry: ${remaining === 0 ? 'last day' : `${days(remaining)} left`} → ${optionLabel(rule.option)}`;
+        add(batch, onShelf, remaining, rule.reason, rule.option, null, text);
+        continue;
+      }
+      regular.push({ batch, onShelf, remaining });
+      shelfQty += batch.qty;
+      // A line that does not sell at all (no trading hours) has no sell-through to check.
+      if (!(perDay > 0)) continue;
+      while (regular.length > 0 && shelfQty / perDay > remaining) {
+        const oldest = /** @type {{batch: Batch, onShelf: number, remaining: number}} */ (regular.shift());
+        const daysToSell = shownDays(shelfQty / perDay, remaining);
+        shelfQty -= oldest.batch.qty;
+        const option = /** @type {Option} */ ({ action: 'markdown', discountPct: 30 });
+        const left = oldest.batch === batch ? `${days(remaining)} left` : `newest batch has ${days(remaining)} left`;
+        const text =
+          `Slow seller: ${formatNumber(daysToSell)} days of stock at ${formatRate(perDay, product.unit, 'day')}, ` +
+          `${left} → ${optionLabel(option)}`;
+        add(oldest.batch, oldest.onShelf, oldest.remaining, 'slow_seller', option, daysToSell, text);
+      }
     }
   }
   return items.sort(
