@@ -287,4 +287,7 @@ test('resolveGap: restock closes it; out_until_delivery parks it until the next 
   assert.match(late.orderNote, /^Out of stock: strawberry\./);
   assert.throws(() => resolveGap({ report: { ...report, type: 'price' }, outcome: 'restock', at: syd('2026-12-15 15:00'), by: 'S03' }), TypeError);
   assert.throws(() => resolveGap({ report, outcome: /** @type {any} */ ('dump'), at: syd('2026-12-15 15:00'), by: 'S03' }), RangeError);
+  // Somebody has to do it.
+  assert.throws(() => resolveGap({ report, outcome: 'restock', at: syd('2026-12-15 15:00'), by: /** @type {any} */ (null) }), TypeError);
+  assert.throws(() => resolveGap({ report, outcome: 'out_until_delivery', at: syd('2026-12-15 15:00'), by: '' }), TypeError);
 });

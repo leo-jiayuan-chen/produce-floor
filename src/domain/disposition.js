@@ -343,6 +343,7 @@ export const GAP_OUTCOMES = Object.freeze(['restock', 'out_until_delivery']);
  */
 export function resolveGap({ report, outcome, at, by, product, store }) {
   if (!report || report.type !== 'gap') throw new TypeError('resolveGap needs a gap report');
+  if (!by) throw new TypeError('resolveGap needs by (the staff member who did it)');
   if (!GAP_OUTCOMES.includes(outcome)) throw new RangeError(`Unknown gap outcome: ${outcome}`);
   const when = toIso(at);
   if (outcome === 'restock') {
