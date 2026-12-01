@@ -207,6 +207,9 @@ const CATALOG = [
   product('nectarine', 'Yellow Nectarines', 'kg', 385, 590, 4, 2, 'z-entrance', 5, { early: true }),
 ];
 
+/** Units in a delivery case of a demo product, or undefined. @param {string} productId */
+export const caseQtyOf = (productId) => CATALOG.find((c) => c.product.id === productId)?.caseQty;
+
 const STAFF = [
   { id: 'S01', name: 'Priya Nair', role: 'lead', zoneIds: ['z-entrance', 'z-markdown'] },
   { id: 'S02', name: 'Tom Reilly', role: 'lead', zoneIds: ['z-entrance', 'z-markdown'] },

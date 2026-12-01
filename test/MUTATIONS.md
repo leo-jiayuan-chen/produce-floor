@@ -3,7 +3,8 @@
 Each row is a one-line change to `src/domain`, applied on its own. The full
 suite (`node --test`) was run with the change in place, the failing tests were
 recorded, and the file was restored. A mutation is "killed" when at least one
-test fails. All 23 were killed; none survived, so no extra tests were needed.
+test fails. Rows 1-23 were all killed. Rows 24-32 (12/2, after the seed rebuild)
+had four survivors; see the notes under the table.
 
 The runner applied each change by exact string match (exactly one match
 required) and restored the original file afterwards.
@@ -33,3 +34,27 @@ required) and restored the original file afterwards.
 | 21 | `catalog.js` | Fast-mover hourly threshold `>=` to `>` | `const byThreshold = product.hourlyUnits >= settings.fastMoverHourlyUnits;` → `const byThreshold = product.hourlyUnits > settings.fastMoverHourlyUnits;` | fastMover: top N by rank, or exactly at the hourly threshold; gap: exactly at the hourly threshold is P2 | killed (2 failing) |
 | 22 | `reports.js` | Duplicate gaps counted twice in lost sales | `if (report.type !== 'gap' \|\| report.duplicateOf) return 0;` → `if (report.type !== 'gap') return 0;` | gap lost sales: duplicates and other report types count nothing; shrink report totals for the week (+4 more) | killed (6 failing) |
 | 23 | `reports.js` | Report period end inclusive | `if (at < start \|\| at >= end) continue;` → `if (at < start \|\| at > end) continue;` | shrink report totals for the week; shrink report by zone: largest shrink first, with the change on last week (+2 more) | killed (4 failing) |
+| 24 | `seed.js` | Work counted as done with nobody on shift | `if (p.minutes >= NIGHT_END && p.minutes < close + CLOSING_MINUTES && onShiftAt(new Date(ms)).length > 0) return ms;` → `if (p.minutes >= NIGHT_END && p.minutes < close + CLOSING_MINUTES) return ms;` | — | survived (equivalent in this data) |
+| 25 | `seed.js` | Damage no longer capped at a box corner | `Math.min(demand.get(p.id) * rng.float(0.03, 0.12), damageCap(p))` → `demand.get(p.id) * rng.float(0.03, 0.12)` | a damage report is a few items, and only a dropped case is bigger (added after this survived the first run) | killed (1 failing) |
+| 26 | `seed.js` | Damage not limited to what is on the shelf | `const qty = roundQty(p, Math.min(want, onHandAt(p, minute) * 0.5));` → `const qty = roundQty(p, want);` | — | survived |
+| 27 | `seed.js` | Duplicate may come from the first reporter | `const reporters = on.filter((e) => !first.has(e.member.id));` → `const reporters = on;` | the demo moment: Saturday peak, and the morning markdown list is waiting; a duplicate is closed as a duplicate, not worked as a gap, and comes from someone else | killed (2 failing) |
+| 28 | `seed.js` | Duplicate gap treated as out until delivery | `const outOfStock = report.type === 'gap' && !report.duplicateOf && ` → `const outOfStock = report.type === 'gap' && ` | — | survived (equivalent) |
+| 29 | `seed.js` | Damaged done before the lead confirms | `if (confirmed) resolvedAt = confirmed.at.getTime();` → (line deleted) | work is done by someone on shift, between 05:00 and half an hour after close; damaged stock is done when the lead confirms it, and an overnight wait ends after the next shift starts | killed (2 failing) |
+| 30 | `seed.js` | Refaced even after the delivery came | `refacedAt = faced < expectedDeliveryAt ? faced : null;` → `refacedAt = faced;` | — | survived (equivalent in this data) |
+| 31 | `seed.js` | Resolver kept even when off shift | `(onShiftId(ms, preferred) ? preferred : whoAt(new Date(ms), zoneId))` → `(preferred ?? whoAt(new Date(ms), zoneId))` | work is done by someone on shift, between 05:00 and half an hour after close | killed (1 failing) |
+| 32 | `disposition.js` | resolveGap accepts no resolver | `if (!by) throw new TypeError('resolveGap needs by (the staff member who did it)');` → (line deleted) | resolveGap: restock closes it; out_until_delivery parks it until the next delivery | killed (1 failing) |
+
+Survivors from rows 24-32:
+
+- 24: the seed never plans work inside an uncovered stretch between 05:00 and
+  close + 30 min (the only gaps are 05:00-06:00 Friday and Saturday, before any
+  report exists), so the on-shift check never changes the output. It stays as
+  a guard for other rosters.
+- 26: the half-of-what-is-on-the-shelf limit only shows in the internal stock
+  levels, which the output does not carry. The sell-out test catches the worst
+  case (damage after a line ran out) but not this one-line change.
+- 28: duplicates take the duplicate branch before `outOfStock` is read, so the
+  extra guard is redundant. Kept for clarity.
+- 30: a sold-out shelf is always faced within the gap SLA, well before the
+  next 06:00 delivery, so the `faced < expectedDeliveryAt` test never fails in
+  the seed.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_SEED, DEMO_NOW, HISTORY_DAYS, createDemoStore, mulberry32 } from '../src/domain/seed.js';
+import { DEFAULT_SEED, DEMO_NOW, HISTORY_DAYS, caseQtyOf, createDemoStore, mulberry32 } from '../src/domain/seed.js';
 import { validateCatalog } from '../src/domain/catalog.js';
 import { markdownList } from '../src/domain/expiry.js';
 import { onShift, validateRoster } from '../src/domain/roster.js';
@@ -417,4 +417,13 @@ test('damage scales with how much of a line sells', () => {
   const at = (q) => ratios[Math.floor(ratios.length * q)];
   assert.ok(at(0.5) <= 0.1, `median damage is ${at(0.5).toFixed(3)} of a day's sales`);
   assert.ok(at(0.95) <= 0.4, `95th percentile damage is ${at(0.95).toFixed(3)} of a day's sales`);
+});
+
+test('a damage report is a few items, and only a dropped case is bigger', () => {
+  for (const d of stores) {
+    const damaged = d.reports.filter((x) => x.type === 'damaged');
+    const big = damaged.filter((r) => r.qty > (d.products.find((x) => x.id === r.productId).unit === 'kg' ? 6 : 12));
+    assert.ok(big.length <= damaged.length * 0.1, `${big.length} of ${damaged.length} damage reports are over 6 kg or 12 items`);
+    for (const r of big) assert.ok(r.qty <= 2 * caseQtyOf(r.productId), `${r.id}: ${r.qty} of ${r.productId} is more than two cases`);
+  }
 });
