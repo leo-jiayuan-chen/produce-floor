@@ -62,6 +62,9 @@ modules:
 
         - Shrink and lost sales are different numbers; never add them together.
 
+        - Write people's names, zones and refs as plain text. Never turn them
+        into links.
+
         - Grade C damage is always dumped. Hazards always come first.
       conversationStarters:
         - What should I mark down today?
