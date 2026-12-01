@@ -1,11 +1,15 @@
 // Resolvers behind the floor map (jira:globalPage). Every call that changes
 // something returns the fresh floor, so the page redraws from one response.
 
-import Resolver from '@forge/resolver';
+import * as resolverModule from '@forge/resolver';
 import { applyBatchDecision, applyReportDecision } from './decide.js';
 import { createServiceProject, getProject, listServiceDesks, myself } from './jira.js';
 import { loadCatalog, loadDemoStore, loadState, setConfig } from './storage.js';
 import { floorView } from './views.js';
+
+// @forge/resolver is CommonJS. Under "type": "module" its default import is
+// the whole exports object, so take the class from exports.default.
+const Resolver = resolverModule.default?.default ?? resolverModule.default;
 
 const PROJECT_KEY = /^[A-Z][A-Z0-9]{1,9}$/;
 
