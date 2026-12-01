@@ -5,7 +5,7 @@
 import { formatQty, getProduct } from '../domain/catalog.js';
 import { markdownList } from '../domain/expiry.js';
 import { formatCents, percentChange, sumCents } from '../domain/money.js';
-import { gapLostSalesCents, periodRange, shiftHandover, shrinkReport } from '../domain/reports.js';
+import { shiftHandover, shrinkReport } from '../domain/reports.js';
 import { onShift, shiftLabel } from '../domain/roster.js';
 import { storeTimeZone } from '../domain/store.js';
 import { isOpen, isOverdue, isUnresolved, PRIORITIES } from '../domain/triage.js';
@@ -141,26 +141,9 @@ function compareMoney(current, previous) {
   return { now: money(current), before: money(previous), change: pctText(pct), pct };
 }
 
-/** Shrink and lost sales in [from, to). */
-function totalsBetween(state, from, to, now) {
-  const a = Date.parse(from);
-  const b = Date.parse(to);
-  const entries = state.ledger.filter((e) => {
-    const at = Date.parse(e.decidedAt);
-    return at >= a && at < b;
-  });
-  let lost = 0;
-  for (const r of state.reports) {
-    if (r.type !== 'gap') continue;
-    const p = getProduct(state.products, r.productId);
-    if (p) lost += gapLostSalesCents(r, p, { from: a, to: b, now, store: state.store });
-  }
-  return { shrinkCents: sumCents(entries.map((e) => e.shrinkCents)), lostSalesCents: lost, count: entries.length };
-}
-
 /**
- * Shrink for today, this week so far or last week. A week in progress is
- * compared with the same days of last week, not the whole of it.
+ * Shrink for today, this week so far or last week. The domain report sets a
+ * period in progress against the same stretch of the one before.
  * @param {any} state
  * @param {{now: Date|string|number, period?: string}} args
  */
@@ -168,23 +151,13 @@ export function shrinkView(state, { now, period = 'week' }) {
   const p = ['day', 'today'].includes(period) ? 'day' : 'week';
   const offset = ['last_week', 'last week', 'previous_week'].includes(period) ? -1 : 0;
   const sr = shrinkReport({ ledger: state.ledger, reports: state.reports, products: state.products, zones: state.zones, store: state.store, period: p, now, offset, topN: 5 });
-  const inProgress = offset === 0;
+  const inProgress = sr.previousRange.partial;
   const elapsed = Math.min(toDate(now).getTime(), Date.parse(sr.range.end)) - Date.parse(sr.range.start);
-  let comparedWith;
-  let shrink;
-  let lost;
-  if (inProgress) {
-    const prev = periodRange(p, now, state.store, -1);
-    const to = new Date(Date.parse(prev.start) + elapsed).toISOString();
-    const before = totalsBetween(state, prev.start, to, now);
-    comparedWith = p === 'day' ? 'yesterday up to the same time' : 'the same days of last week';
-    shrink = compareMoney(sr.totals.shrinkCents, before.shrinkCents);
-    lost = compareMoney(sr.totals.lostSalesCents, before.lostSalesCents);
-  } else {
-    comparedWith = 'the week before';
-    shrink = compareMoney(sr.totals.shrinkCents, sr.previousTotals.shrinkCents);
-    lost = compareMoney(sr.totals.lostSalesCents, sr.previousTotals.lostSalesCents);
-  }
+  const comparedWith = inProgress
+    ? p === 'day' ? 'yesterday up to the same time' : 'the same days of last week'
+    : p === 'day' ? 'the day before' : 'the week before';
+  const shrink = compareMoney(sr.totals.shrinkCents, sr.previousTotals.shrinkCents);
+  const lost = compareMoney(sr.totals.lostSalesCents, sr.previousTotals.lostSalesCents);
   const tz = storeTimeZone(state.store);
   return {
     period: p === 'day' ? (offset ? 'yesterday' : 'today') : offset ? 'last week' : 'this week so far',

@@ -14,7 +14,9 @@ import { onShift, shiftStartedAt } from './roster.js';
 import { storeTimeZone, tradingMinutesBetween } from './store.js';
 import {
   dateKeyFromDayNumber,
+  dayNumber,
   localDayNumber,
+  localParts,
   localToUtc,
   minutesBetween,
   toDate,
@@ -112,6 +114,7 @@ function tidy(row) {
 function aggregate({ ledger, reports, products, store, now, range }) {
   const start = toDate(range.start).getTime();
   const end = toDate(range.end).getTime();
+  const nowMs = toDate(now).getTime();
   const totals = emptyRow();
   /** @type {Map<string, ReturnType<typeof emptyRow>>} */
   const byZone = new Map();
@@ -125,7 +128,7 @@ function aggregate({ ledger, reports, products, store, now, range }) {
   };
   for (const entry of ledger) {
     const at = toDate(entry.decidedAt).getTime();
-    if (at < start || at >= end) continue;
+    if (at < start || at >= end || at > nowMs) continue;
     const product = getProduct(products, entry.productId);
     const kg = product ? qtyToKg(product, entry.qty) : 0;
     for (const row of [totals, rowOf(byZone, entry.zoneId), rowOf(byReason, entry.reason), rowOf(byProduct, entry.productId)]) {
@@ -159,13 +162,39 @@ function changeOf(cur, prev) {
 }
 
 /**
- * Shrink report for a day or a week, compared with the period before.
- * Percentages are null when the previous value is zero.
+ * The stretch of the period before that a report is compared with. A period
+ * still in progress is set against the one before up to the same wall-clock
+ * point (today up to 10:40 against yesterday up to 10:40; Monday to Wednesday
+ * 10:40 against the same days last week), so a half-finished week does not
+ * look like a drop. A finished period is compared with the whole one before.
+ * @param {'day'|'week'} period
+ * @param {Date|string|number} now
+ * @param {Partial<Store>} store
+ * @param {number} offset
+ * @param {ReturnType<typeof periodRange>} range the period being reported
+ */
+function comparedRange(period, now, store, offset, range) {
+  const previous = periodRange(period, now, store, offset - 1);
+  const nowMs = toDate(now).getTime();
+  if (nowMs >= Date.parse(range.end)) return { ...previous, partial: false };
+  if (nowMs <= Date.parse(range.start)) return { ...previous, end: previous.start, partial: true };
+  const tz = storeTimeZone(store);
+  const local = localParts(nowMs, tz);
+  const daysIn = localDayNumber(nowMs, tz) - dayNumber(range.startKey);
+  const minutes = local.minutes + (local.second + new Date(nowMs).getUTCMilliseconds() / 1000) / 60;
+  const cut = localToUtc(dateKeyFromDayNumber(dayNumber(previous.startKey) + daysIn), minutes, tz).getTime();
+  return { ...previous, end: new Date(Math.min(cut, Date.parse(previous.end))).toISOString(), partial: true };
+}
+
+/**
+ * Shrink report for a day or a week, compared with the period before (only
+ * up to the same point when this one is still running; previousRange.partial
+ * says which). Percentages are null when the previous value is zero.
  * @param {{ledger?: LedgerEntry[], reports?: any[], products: Product[], zones: Zone[], store?: Partial<Store>, period?: 'day'|'week', now: Date|string|number, offset?: number, topN?: number}} args
  */
 export function shrinkReport({ ledger = [], reports = [], products, zones, store = {}, period = 'week', now, offset = 0, topN = 10 }) {
   const range = periodRange(period, now, store, offset);
-  const previousRange = periodRange(period, now, store, offset - 1);
+  const previousRange = comparedRange(period, now, store, offset, range);
   const cur = aggregate({ ledger, reports, products, store, now, range });
   const prev = aggregate({ ledger, reports, products, store, now, range: previousRange });
   const byCents = (a, b) => b.shrinkCents - a.shrinkCents || b.lostSalesCents - a.lostSalesCents;
@@ -194,7 +223,7 @@ export function shrinkReport({ ledger = [], reports = [], products, zones, store
         change: changeOf(c, p),
       };
     })
-    .filter((row) => row.shrinkCents > 0)
+    .filter((row) => row.shrinkCents > 0 || row.lostSalesCents > 0)
     .sort((a, b) => byCents(a, b) || (a.productId < b.productId ? -1 : 1))
     .slice(0, topN);
   const totals = tidy(cur.totals);
@@ -216,13 +245,18 @@ export function shrinkReport({ ledger = [], reports = [], products, zones, store
   };
 }
 
+/** Priority rank; a missing or unknown priority ranks after P4. @param {any} r */
+function rankOf(r) {
+  const i = PRIORITIES.indexOf(r.priority);
+  return i < 0 ? PRIORITIES.length : i;
+}
+
+/** Due time; a report without one sorts last in its priority. @param {any} r */
+const dueOf = (r) => (r.dueAt ? toDate(r.dueAt).getTime() : Infinity);
+
 /** @param {any} a @param {any} b */
 function byUrgency(a, b) {
-  return (
-    PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority) ||
-    toDate(a.dueAt).getTime() - toDate(b.dueAt).getTime() ||
-    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-  );
+  return rankOf(a) - rankOf(b) || dueOf(a) - dueOf(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
 /**
@@ -240,7 +274,9 @@ export function currentShiftStart({ staff, shifts, now, store }) {
 /**
  * Shift handover: open items by zone (with SLA state), gaps waiting for the
  * delivery, what was finished this shift, this shift's shrink, and the three
- * things the next shift should do first.
+ * things the next shift should do first. Suspected duplicates stay listed,
+ * tagged with duplicateOf, until someone closes them; next up skips one whose
+ * original is still open, since doing the original covers both.
  * @param {{reports: any[], ledger?: LedgerEntry[], staff?: StaffMember[], shifts?: Shift[], zones: Zone[], products: Product[], store?: Partial<Store>, now: Date|string|number, since?: Date|string|number}} args
  */
 export function shiftHandover({ reports, ledger = [], staff = [], shifts = [], zones, products, store = {}, now, since }) {
@@ -257,11 +293,12 @@ export function shiftHandover({ reports, ledger = [], staff = [], shifts = [], z
     productId: r.productId ?? null,
     productName: productName(r.productId),
     assigneeId: r.assigneeId ?? null,
-    dueAt: r.dueAt,
+    dueAt: r.dueAt ?? null,
     overdue: isOverdue(r, now),
     minutesOverdue: isOverdue(r, now) ? Math.round(minutesBetween(r.dueAt, now)) : 0,
+    duplicateOf: r.duplicateOf ?? null,
   });
-  const open = reports.filter((r) => created(r) && isOpen(r) && !r.duplicateOf).sort(byUrgency);
+  const open = reports.filter((r) => created(r) && isOpen(r)).sort(byUrgency);
   const zoneOrder = new Map(zones.map((z, i) => [z.id, i]));
   /** @type {Map<string, any[]>} */
   const grouped = new Map();
@@ -273,7 +310,7 @@ export function shiftHandover({ reports, ledger = [], staff = [], shifts = [], z
     .sort(([a], [b]) => (zoneOrder.get(a) ?? Infinity) - (zoneOrder.get(b) ?? Infinity) || (a < b ? -1 : 1))
     .map(([zoneId, items]) => ({ zoneId, zoneName: zoneName(zones, zoneId), items }));
   const waiting = reports
-    .filter((r) => created(r) && r.status === 'waiting' && !r.duplicateOf)
+    .filter((r) => created(r) && r.status === 'waiting')
     .map((r) => ({
       id: r.id,
       zoneId: r.zoneId,
@@ -281,6 +318,7 @@ export function shiftHandover({ reports, ledger = [], staff = [], shifts = [], z
       productName: productName(r.productId),
       expectedDeliveryAt: r.expectedDeliveryAt ?? null,
       orderNote: r.orderNote ?? null,
+      duplicateOf: r.duplicateOf ?? null,
     }))
     .sort((a, b) => (a.id < b.id ? -1 : 1));
   const completed = reports
@@ -301,7 +339,11 @@ export function shiftHandover({ reports, ledger = [], staff = [], shifts = [], z
   }
   // Most urgent priority first; within a priority the earliest due (so the
   // most overdue) first.
-  const nextUp = open.slice(0, 3).map(item);
+  const openIds = new Set(open.map((r) => r.id));
+  const nextUp = open
+    .filter((r) => !(r.duplicateOf && openIds.has(r.duplicateOf)))
+    .slice(0, 3)
+    .map(item);
   return {
     since: sinceDate.toISOString(),
     now: toDate(now).toISOString(),

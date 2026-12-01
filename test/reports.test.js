@@ -118,13 +118,15 @@ const ledger = [
   entry('L3', 'potato', 'z-ground', 'damaged_A', 4, 600, 600, '2026-12-15 12:00'), // value bags covered cost
   entry('L4', 'spinach', 'z-leafy', 'expired', 2, 360, 0, '2026-12-15 07:30'),
   entry('L5', 'spinach', 'z-leafy', 'expired', 9, 1620, 0, '2026-12-21 00:00'), // end is exclusive
-  // Last week.
-  entry('P1', 'strawberry', 'z-berries', 'damaged_C', 5, 1000, 0, '2026-12-13 23:59'),
-  entry('P2', 'potato', 'z-ground', 'damaged_B', 2, 300, 100, '2026-12-10 15:00'),
+  // Last week. Wed 16 Dec 10:00 is compared with Mon 7 Dec 00:00 - Wed 9 Dec 10:00.
+  entry('P1', 'strawberry', 'z-berries', 'damaged_C', 5, 1000, 0, '2026-12-09 09:59'),
+  entry('P2', 'potato', 'z-ground', 'damaged_B', 2, 300, 100, '2026-12-08 15:00'),
+  entry('P3', 'spinach', 'z-leafy', 'expired', 3, 540, 0, '2026-12-09 10:00'), // the same time last week: not compared yet
+  entry('P4', 'strawberry', 'z-berries', 'damaged_C', 1, 200, 0, '2026-12-13 23:59'),
 ];
 const reports = [
-  gap('G1', '2026-12-15 10:00', '2026-12-15 11:00'), // $31.92
-  gap('G2', '2026-12-15 10:05', '2026-12-15 11:00', { duplicateOf: 'G1' }),
+  gap('G1', '2026-12-15 09:00', '2026-12-15 10:00'), // $31.92
+  gap('G2', '2026-12-15 09:05', '2026-12-15 10:00', { duplicateOf: 'G1' }),
   gap('G3', '2026-12-16 09:30', undefined, { zoneId: 'z-ground', productId: 'potato' }), // open 30 min: 5 x $3.49 / 2 = $8.725
   { id: 'H1', type: 'hazard', zoneId: 'z-leafy', kind: 'spill', createdAt: syd('2026-12-15 09:00'), status: 'done' },
 ];
@@ -175,13 +177,15 @@ test('shrink report by reason lists all seven reasons in a fixed order', () => {
   assert.equal(by.gap_lost_sales.shrinkCents, 0);
 });
 
-test('shrink report top products: only lines with shrink, capped at topN', () => {
+test('shrink report top products: lines with shrink or lost sales, capped at topN', () => {
   const r = week();
   assert.deepEqual(r.topProducts.map((p) => [p.productId, p.shrinkCents, p.kg]), [
     ['strawberry', 2500, 4],
     ['spinach', 360, 0.7],
+    ['potato', 0, 4], // no shrink (value bags covered cost) but a gap
   ]);
   assert.equal(r.topProducts[0].lostSalesCents, 3192);
+  assert.equal(r.topProducts[2].lostSalesCents, 873);
   assert.equal(r.topProducts[0].zoneId, 'z-berries');
   const top1 = shrinkReport({ ledger, reports, products, zones, store, now: NOW, topN: 1 });
   assert.deepEqual(top1.topProducts.map((p) => p.productId), ['strawberry']);
@@ -195,6 +199,47 @@ test('shrink report for a day compares with the day before', () => {
   assert.equal(r.previousTotals.shrinkCents, 360);
   assert.equal(r.previousTotals.lostSalesCents, 3192);
   assert.equal(r.comparison.shrinkCents.pct, 38.9);
+});
+
+test('a period in progress is compared with the same stretch of the one before', () => {
+  const r = week();
+  assert.equal(r.previousRange.partial, true);
+  assert.equal(r.previousRange.start, syd('2026-12-07 00:00'));
+  assert.equal(r.previousRange.end, syd('2026-12-09 10:00'));
+  // P3 (the same time last week) and P4 (later that week) are not in it.
+  const by = Object.fromEntries(r.byReason.map((x) => [x.reason, x]));
+  assert.equal(by.expired.change.shrinkCents.previous, 0);
+  const day = shrinkReport({ ledger, reports, products, zones, store, period: 'day', now: NOW });
+  assert.equal(day.previousRange.partial, true);
+  assert.equal(day.previousRange.end, syd('2026-12-15 10:00'));
+  assert.equal(day.previousTotals.count, 1); // L4 at 07:30, not L3 at 12:00
+});
+
+test('a finished period is compared with the whole one before', () => {
+  const last = shrinkReport({ ledger, reports, products, zones, store, period: 'week', now: NOW, offset: -1 });
+  assert.equal(last.range.label, 'week of 2026-12-07');
+  assert.equal(last.totals.shrinkCents, 1000 + 200 + 540 + 200);
+  assert.equal(last.previousRange.partial, false);
+  assert.equal(last.previousRange.label, 'week of 2026-11-30');
+  assert.equal(last.previousRange.end, last.range.start);
+});
+
+test('the same time last week goes by the wall clock across a daylight saving change', () => {
+  // Daylight saving ends Sun 4 Apr 2027 at 03:00 (UTC+11 to UTC+10).
+  const now = new Date('2027-04-04T12:00:00+10:00').toISOString();
+  const l = [
+    entry('D1', 'potato', 'z-ground', 'damaged_C', 1, 150, 0, '2027-03-28 11:30'),
+    entry('D2', 'potato', 'z-ground', 'damaged_C', 1, 150, 0, '2027-03-28 12:30'),
+  ];
+  const r = shrinkReport({ ledger: l, products, zones, store, period: 'week', now });
+  assert.equal(r.previousRange.end, syd('2027-03-28 12:00'));
+  assert.equal(r.previousTotals.count, 1);
+});
+
+test('ledger entries after now are not counted yet', () => {
+  const later = [...ledger, entry('F1', 'strawberry', 'z-berries', 'damaged_C', 3, 600, 0, '2026-12-17 09:00')];
+  const r = shrinkReport({ ledger: later, reports, products, zones, store, period: 'week', now: NOW });
+  assert.deepEqual(r.totals, week().totals);
 });
 
 test('shrink report with nothing recorded', () => {
@@ -253,17 +298,18 @@ const handoverLedger = [
 const handover = (extra = {}) =>
   shiftHandover({ reports: handoverReports, ledger: handoverLedger, staff, shifts, zones, products, store, now: syd('2026-12-15 17:00'), ...extra });
 
-test('handover: open items by zone, most urgent first, duplicates and future reports left out', () => {
+test('handover: open items by zone, most urgent first, suspected duplicates tagged, future reports left out', () => {
   const h = handover();
   assert.equal(h.since, syd('2026-12-15 14:00'));
   assert.equal(h.now, syd('2026-12-15 17:00'));
-  assert.equal(h.openCount, 5);
+  assert.equal(h.openCount, 6);
   assert.equal(h.overdueCount, 3);
   assert.deepEqual(h.openByZone.map((z) => [z.zoneId, z.items.map((i) => i.id)]), [
     ['z-leafy', ['R1', 'R11']],
-    ['z-berries', ['R4', 'R2']],
+    ['z-berries', ['R4', 'R2', 'R5']],
     ['z-ground', ['R3']],
   ]);
+  assert.equal(h.openByZone[1].items[2].duplicateOf, 'R2');
   assert.deepEqual(h.openByZone[0].items[0], {
     id: 'R1',
     type: 'hazard',
@@ -275,6 +321,7 @@ test('handover: open items by zone, most urgent first, duplicates and future rep
     dueAt: syd('2026-12-15 16:50'),
     overdue: true,
     minutesOverdue: 10,
+    duplicateOf: null,
   });
   assert.equal(h.openByZone[1].items[1].overdue, false);
   assert.equal(h.openByZone[1].items[1].minutesOverdue, 0);
@@ -299,8 +346,36 @@ test('handover: waiting gaps are listed apart, not as open or overdue', () => {
       productName: 'English Spinach',
       expectedDeliveryAt: syd('2026-12-16 06:00'),
       orderNote: 'English Spinach: sold out 15:10, order more',
+      duplicateOf: null,
     },
   ]);
+});
+
+test('handover: a suspected duplicate stays listed until closed; next up skips it while the original is open', () => {
+  const extra = [
+    R('R12', { type: 'hazard', priority: 'P1', zoneId: 'z-leafy', kind: 'spill', createdAt: syd('2026-12-15 16:45'), dueAt: syd('2026-12-15 16:55'), duplicateOf: 'R1' }),
+    R('R13', { type: 'gap', priority: 'P3', zoneId: 'z-leafy', productId: 'spinach', status: 'waiting', dueAt: syd('2026-12-15 17:05'), duplicateOf: 'R6' }),
+  ];
+  const at = syd('2026-12-15 17:00');
+  const h = shiftHandover({ reports: [...handoverReports, ...extra], ledger: handoverLedger, staff, shifts, zones, products, store, now: at });
+  assert.ok(h.openByZone[0].items.some((i) => i.id === 'R12' && i.duplicateOf === 'R1'));
+  assert.deepEqual(h.nextUp.map((i) => i.id), ['R1', 'R4', 'R2']);
+  assert.deepEqual(h.waiting.map((w) => [w.id, w.duplicateOf]), [['R13', 'R6'], ['R6', null]]);
+  // Once the original is closed the duplicate is work of its own.
+  const closed = handoverReports.map((r) => (r.id === 'R1' ? { ...r, status: 'done', resolvedAt: syd('2026-12-15 16:52') } : r));
+  const h2 = shiftHandover({ reports: [...closed, ...extra], ledger: handoverLedger, staff, shifts, zones, products, store, now: at });
+  assert.deepEqual(h2.nextUp.map((i) => i.id), ['R12', 'R4', 'R2']);
+});
+
+test('handover: a report without a priority or due time sorts last instead of failing', () => {
+  const odd = [
+    R('U1', { type: 'price', zoneId: 'z-leafy', productId: 'spinach' }),
+    R('U2', { type: 'gap', priority: 'P1', zoneId: 'z-leafy', productId: 'spinach' }),
+    R('U3', { type: 'gap', priority: 'P1', zoneId: 'z-leafy', productId: 'spinach', dueAt: syd('2026-12-15 17:10') }),
+  ];
+  const h = shiftHandover({ reports: odd, staff, shifts, zones, products, store, now: syd('2026-12-15 17:00') });
+  assert.deepEqual(h.nextUp.map((i) => i.id), ['U3', 'U2', 'U1']);
+  assert.equal(h.nextUp[2].dueAt, null);
 });
 
 test('handover: completed this shift and this shift\'s shrink', () => {
