@@ -388,7 +388,8 @@ test('damaged stock is done when the lead confirms it, and an overnight wait end
       }
     }
   }
-  const times = [...deferred].map((x) => x.split(' ')[1]);
+  // Compare the local time of day, so the same 06:05 on different dates counts as one time.
+  const times = [...deferred].map((x) => localParts(x.split(' ')[1], tz).minutes);
   assert.ok(times.length >= 2, `${times.length} confirmed the next morning`);
   assert.ok(new Set(times).size > times.length / 2, 'next-morning confirmations are spread out, not all on the stroke of the shift');
 });

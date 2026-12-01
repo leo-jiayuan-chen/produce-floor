@@ -135,7 +135,7 @@ test('quantities on their own carry the unit, also for products sold each', () =
   const f = floorView(s, { now: NOW });
   const unit = (id) => s.products.find((p) => p.id === id).unit;
   const each = f.markdown.filter((m) => unit(m.product) === 'each');
-  assert.ok(each.length > 0, 'the demo list has a line sold each');
+  assert.ok(each.some((m) => m.batchId === 'B-T-cos'), 'the test cos batch is on the list');
   for (const m of each) assert.match(m.qty, /^\d+(\.\d+)? each$/, m.productName);
   for (const m of markdownView(s, { now: NOW }).items) assert.match(m.qty, /[a-z]$/, m.product);
 });

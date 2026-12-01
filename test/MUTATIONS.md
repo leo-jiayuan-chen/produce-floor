@@ -4,7 +4,9 @@ Each row is a one-line change to `src/domain`, applied on its own. The full
 suite (`node --test`) was run with the change in place, the failing tests were
 recorded, and the file was restored. A mutation is "killed" when at least one
 test fails. Rows 1-23 were all killed. Rows 24-32 (12/2, after the seed rebuild)
-had four survivors; see the notes under the table.
+had four survivors; see the notes under the table. Rows 33-43 (12/2, fix
+pass) also cover `src/forge` and were all killed. The floor map's alert filter
+(`static/floor/src/main.js`) has no unit test and was checked on screen.
 
 The runner applied each change by exact string match (exactly one match
 required) and restored the original file afterwards.
@@ -45,6 +47,15 @@ required) and restored the original file afterwards.
 | 32 | `disposition.js` | resolveGap accepts no resolver | `if (!by) throw new TypeError('resolveGap needs by (the staff member who did it)');` → (line deleted) | resolveGap: restock closes it; out_until_delivery parks it until the next delivery | killed (1 failing) |
 | 33 | `forge/merge.js` | Stale duplicate link kept after a reseed | `r.duplicateOf && !ids.has(r.duplicateOf)` → `false` | mergeReports: a Jira report kept across a reseed drops a duplicate link to a report that is gone | killed (1 failing) |
 | 34 | `forge/merge.js` | Every duplicate link dropped | `!ids.has(r.duplicateOf)` → `true` | mergeReports: a duplicate link to a report that still exists is kept | killed (1 failing) |
+| 35 | `forge/views.js` | Duplicate held back even after its original is closed | `return Boolean(original && isUnresolved(original));` → `return Boolean(original);` | once the original is closed, a suspected duplicate counts, alerts and shows on the map like any report | killed (1 failing) |
+| 36 | `forge/views.js` | Duplicate never held back | `return Boolean(original && isUnresolved(original));` → `return false;` | a suspected duplicate stays on the map, tagged, without counting its stock twice; once the original is closed, … | killed (2 failing) |
+| 37 | `forge/views.js` | Held-back hazard still gets a spot on the map | `spot: r.type === 'hazard' && !heldBack(state, r) ? hazardSpot(geo) : null,` → `spot: r.type === 'hazard' ? hazardSpot(geo) : null,` | once the original is closed, … | killed (1 failing) |
+| 38 | `forge/ops.js` | Acting on a duplicate keeps the duplicate link | `if (chosen.key !== 'duplicate') delete next.duplicateOf;` → (line deleted) | acting on a suspected duplicate as a report of its own clears the duplicate link | killed (1 failing) |
+| 39 | `forge/ops.js` | Closing as a duplicate also drops the link | `if (chosen.key !== 'duplicate') delete next.duplicateOf;` → `delete next.duplicateOf;` | acting on a suspected duplicate as a report of its own clears the duplicate link | killed (1 failing) |
+| 40 | `expiry.js` | Slow-seller check without the float tolerance | `shelfQty / perDay > remaining + 1e-9` → `shelfQty / perDay > remaining` | slow seller: exactly enough days is not slow, even when the quantities add up with float error | killed (1 failing) |
+| 41 | `expiry.js` | Every slow-seller line talks as if the days left were this batch's | `oldest.batch === batch` → `true` | slow seller is checked first-in-first-out; slow seller: a batch marked down for a middle batch does not call that batch the newest | killed (2 failing) |
+| 42 | `triage.js` | Sold out after closing still prices "× 0 trading h" | `hours > 0 ? \`Lost sales: … until` → `true ? \`Lost sales: … until` | gap with nothing left: out until the next delivery, lost sales over trading hours until then | killed (1 failing) |
+| 43 | `triage.js` | Short windows never read as minutes | `if (hours >= 0.1)` → `if (true)` | gap with stock on hand: lost sales count trading hours only | killed (1 failing) |
 
 Survivors from rows 24-32:
 
