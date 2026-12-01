@@ -43,6 +43,8 @@ required) and restored the original file afterwards.
 | 30 | `seed.js` | Refaced even after the delivery came | `refacedAt = faced < expectedDeliveryAt ? faced : null;` → `refacedAt = faced;` | — | survived (equivalent in this data) |
 | 31 | `seed.js` | Resolver kept even when off shift | `(onShiftId(ms, preferred) ? preferred : whoAt(new Date(ms), zoneId))` → `(preferred ?? whoAt(new Date(ms), zoneId))` | work is done by someone on shift, between 05:00 and half an hour after close | killed (1 failing) |
 | 32 | `disposition.js` | resolveGap accepts no resolver | `if (!by) throw new TypeError('resolveGap needs by (the staff member who did it)');` → (line deleted) | resolveGap: restock closes it; out_until_delivery parks it until the next delivery | killed (1 failing) |
+| 33 | `forge/merge.js` | Stale duplicate link kept after a reseed | `r.duplicateOf && !ids.has(r.duplicateOf)` → `false` | mergeReports: a Jira report kept across a reseed drops a duplicate link to a report that is gone | killed (1 failing) |
+| 34 | `forge/merge.js` | Every duplicate link dropped | `!ids.has(r.duplicateOf)` → `true` | mergeReports: a duplicate link to a report that still exists is kept | killed (1 failing) |
 
 Survivors from rows 24-32:
 

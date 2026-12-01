@@ -16,6 +16,7 @@ import { kvs, WhereConditions } from '@forge/kvs';
 import { createDemoStore } from '../domain/seed.js';
 import { isUnresolved } from '../domain/triage.js';
 import { chunkJson, joinJson } from './chunks.js';
+import { mergeLedger, mergeReports } from './merge.js';
 import { sampleReports } from './samples.js';
 
 const META = 'pd:meta';
@@ -28,7 +29,6 @@ const CATALOG = 'pd:catalog';
 /** Bump when the seed changes, so a site still holding the old demo store regenerates it. */
 const VERSION = 2;
 
-const byTime = (field) => (a, b) => Date.parse(a[field]) - Date.parse(b[field]) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /** Every value under a key prefix, following the cursor. */
 async function listPrefix(prefix) {
@@ -124,9 +124,8 @@ export async function loadState({ now = new Date() } = {}) {
     // A reload replaced the history between reading meta and its chunks.
     if (chunks.some((c) => typeof c !== 'string')) continue;
     const history = joinJson(chunks);
-    const live = new Map(liveReports.map((e) => [e.value.id, e.value]));
-    const reports = [...history.reports.filter((r) => !live.has(r.id)), ...live.values()].sort(byTime('createdAt'));
-    const ledger = [...history.ledger, ...liveLedger.map((e) => e.value)].sort(byTime('decidedAt'));
+    const reports = mergeReports(history.reports, liveReports.map((e) => e.value));
+    const ledger = mergeLedger(history.ledger, liveLedger.map((e) => e.value));
     return { ...history, batches: batches ?? [], reports, ledger, config, meta };
   }
   throw new Error('The demo store changed while it was being read; try again');
