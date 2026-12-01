@@ -11,7 +11,7 @@ export const SAMPLE_DRAFTS = Object.freeze([
   { ago: 41, report: { type: 'damaged', zoneId: 'z-berries', productId: 'strawberry', qty: 6, grade: 'C', note: 'mould' } },
   { ago: 22, report: { type: 'gap', zoneId: 'z-tomato', productId: 'avocado', facingsEmpty: 3 } },
   { ago: 18, report: { type: 'damaged', zoneId: 'z-tropical', productId: 'banana', qty: 4.5, grade: 'B', note: 'split skins' } },
-  { ago: 75, report: { type: 'price', zoneId: 'z-citrus', productId: 'mandarin', issue: 'wrong_price' } },
+  { ago: 75, report: { type: 'price', zoneId: 'z-entrance', productId: 'nectarine', issue: 'wrong_price' } },
 ]);
 
 const nextId = (reports) => {

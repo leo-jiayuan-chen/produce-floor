@@ -76,7 +76,6 @@ export const PRODUCT_LOOK = Object.freeze({
   capsicum: { color: '#D93A2B', r: 0.14 },
   avocado: { color: '#3B4A2B', r: 0.12 },
   orange: { color: '#F28B27', r: 0.17 },
-  mandarin: { color: '#F6A23A', r: 0.14 },
   lemon: { color: '#F4D23B', r: 0.14 },
   gala: { color: '#D2453A', r: 0.16 },
   'cripps-pink': { color: '#E05468', r: 0.16 },
@@ -86,6 +85,7 @@ export const PRODUCT_LOOK = Object.freeze({
   blueberry: { color: '#3D4FA6', shape: 'punnet' },
   raspberry: { color: '#C21B5B', shape: 'punnet' },
   peach: { color: '#F5B356', r: 0.14 },
+  nectarine: { color: '#E8743B', r: 0.13 },
   cherry: { color: '#7A1F2E', r: 0.07 },
   banana: { color: '#F2D23F', shape: 'long', r: 0.13 },
   mango: { color: '#F2B13D', r: 0.16 },
@@ -96,7 +96,7 @@ export const PRODUCT_LOOK = Object.freeze({
   'sweet-potato': { color: '#B3553B', shape: 'long', r: 0.11 },
   pumpkin: { color: '#E2AE66', shape: 'long', r: 0.15 },
   carrot: { color: '#EE8A24', shape: 'long', r: 0.07 },
-  watermelon: { color: '#3E7B3A', r: 0.3 },
+  watermelon: { color: '#E0505A', shape: 'pack' },
   lychee: { color: '#C8444F', r: 0.07 },
 });
 

@@ -4,8 +4,8 @@ import { DEFAULT_SEED, DEMO_NOW, HISTORY_DAYS, createDemoStore, mulberry32 } fro
 import { validateCatalog } from '../src/domain/catalog.js';
 import { markdownList } from '../src/domain/expiry.js';
 import { onShift, validateRoster } from '../src/domain/roster.js';
-import { tradingMinutesBetween } from '../src/domain/store.js';
-import { dateKeyFromDayNumber, localDayNumber, localToUtc } from '../src/domain/time.js';
+import { getSettings, tradingMinutesBetween } from '../src/domain/store.js';
+import { dateKeyFromDayNumber, localDayNumber, localParts, localToUtc, parseHHMM } from '../src/domain/time.js';
 import { activePeakWindow, REPORT_TYPES } from '../src/domain/triage.js';
 import { validateZones } from '../src/domain/zones.js';
 
@@ -15,6 +15,16 @@ const tz = demo.store.timeZone;
 const today = localDayNumber(DEMO_NOW, tz);
 const dayStart = (dayNumber) => localToUtc(dateKeyFromDayNumber(dayNumber), 0, tz).getTime();
 const FRAGILE_ZONES = ['z-leafy', 'z-herbs', 'z-prepacked', 'z-berries'];
+/** Other moments to build the store at: Sunday 19:00 (no lead on), Monday 03:00 and 08:00. */
+const OTHER_NOWS = ['2026-11-29T08:00:00.000Z', '2026-11-29T16:00:00.000Z', '2026-11-29T21:00:00.000Z'];
+const stores = [demo, ...OTHER_NOWS.map((now) => createDemoStore({ now }))];
+const onShiftIds = (d, at) => onShift({ staff: d.staff, shifts: d.shifts, now: at, timeZone: tz }).map((x) => x.member.id);
+const closeMinutes = (d, at) => {
+  const { weekday } = localParts(at, tz);
+  return parseHHMM(getSettings(d.store).tradingHours.find((w) => w.days.includes(weekday)).end);
+};
+const product = (id) => demo.products.find((p) => p.id === id);
+const margin = (p) => (p.sellCents - p.costCents) / p.sellCents;
 
 /** 30 complete days before today. */
 function last30Days(d) {
@@ -195,10 +205,10 @@ test('disposition rules hold across the whole history', () => {
  * 30-day shrink: the ledger records stock written down at cost, net of what
  * markdowns and value bags are expected to recover. For a produce department
  * that is a small single-digit percentage of what it sells at cost, and with
- * about $4,400 a day of sales at cost here that means roughly $1,000-$6,000 a
+ * about $5,850 a day of sales at cost here that means roughly $1,000-$6,000 a
  * month. Below 0.5% the simulation has stopped generating damage or
  * markdowns; above 6% it is throwing away more than a real department would
- * survive. Seed 28 lands near $2,300 (about 1.7% of cost of goods).
+ * survive. Seed 11 lands near $3,200 (about 1.8% of cost of goods).
  */
 test('30-day shrink is in a sane range', () => {
   for (const d of [demo, createDemoStore({ seed: 1, now: DEMO_NOW }), createDemoStore({ seed: 2, now: DEMO_NOW })]) {
@@ -209,12 +219,18 @@ test('30-day shrink is in a sane range', () => {
   }
 });
 
-test('leafy greens and berries carry the shrink; potatoes and onions barely any', () => {
-  const { shrinkCents, byZone } = last30Days(demo);
-  const fragile = FRAGILE_ZONES.reduce((s, z) => s + (byZone[z] ?? 0), 0);
-  assert.ok(fragile / shrinkCents >= 0.7, `fragile share ${(fragile / shrinkCents).toFixed(3)}`);
-  assert.ok((byZone['z-ground'] ?? 0) / shrinkCents <= 0.02, 'ground share');
-  assert.ok((byZone['z-berries'] ?? 0) > (byZone['z-apples'] ?? 0) * 10);
+test('the chilled multideck and berries carry most of the shrink; dry lines lose a little', () => {
+  for (const d of [demo, createDemoStore({ seed: 1, now: DEMO_NOW }), createDemoStore({ seed: 2, now: DEMO_NOW })]) {
+    const { shrinkCents, byZone } = last30Days(d);
+    const share = (z) => (byZone[z] ?? 0) / shrinkCents;
+    const fragile = FRAGILE_ZONES.reduce((s, z) => s + share(z), 0);
+    const seed = d.store.demo.seed;
+    assert.ok(fragile >= 0.5 && fragile <= 0.8, `seed ${seed}: fragile share ${fragile.toFixed(3)}`);
+    const top = Object.keys(byZone).sort((a, b) => byZone[b] - byZone[a])[0];
+    assert.ok(FRAGILE_ZONES.includes(top), `seed ${seed}: ${top} has the most shrink`);
+    for (const z of ['z-ground', 'z-apples']) assert.ok(share(z) > 0 && share(z) <= 0.05, `seed ${seed}: ${z} share ${share(z).toFixed(3)}`);
+    assert.ok(share('z-berries') > share('z-apples') * 10, `seed ${seed}: berries vs apples`);
+  }
 });
 
 test('Mondays see the most damage (weekend delivery and handling)', () => {
@@ -264,4 +280,141 @@ test('the demo moment: Saturday peak, and the morning markdown list is waiting',
   assert.ok(list.length >= 5, `${list.length} items`);
   assert.ok(list.some((i) => i.reason === 'slow_seller'), 'the default seed shows a slow seller');
   assert.ok(demo.batches.some((b) => Date.parse(b.receivedAt) >= dayStart(today)), "today's delivery is in");
+});
+
+// ---------------------------------------------------------------- catalog
+
+test('the catalog prices and ranges like a real department', () => {
+  const ids = demo.products.map((p) => p.id);
+  assert.ok(!ids.includes('mandarin'), 'no mandarins in a Sydney summer');
+  assert.ok(ids.includes('nectarine'));
+  for (const p of demo.products) assert.equal(p.sellCents % 10, 0, `${p.id} shelf price ends in 0`);
+  let revenue = 0;
+  let cost = 0;
+  for (const p of demo.products) {
+    revenue += p.hourlyUnits * p.sellCents;
+    cost += p.hourlyUnits * p.costCents;
+  }
+  const weighted = 1 - cost / revenue;
+  assert.ok(weighted >= 0.34 && weighted <= 0.38, `sales-weighted margin ${(weighted * 100).toFixed(1)}%`);
+  for (const id of ['potato', 'brown-onion', 'red-onion', 'sweet-potato', 'pumpkin', 'carrot', 'banana']) {
+    assert.ok(margin(product(id)) >= 0.26 && margin(product(id)) <= 0.3, `${id} is a thin-margin staple`);
+  }
+  for (const id of ['iceberg', 'cos', 'spinach', 'bok-choy', 'coriander', 'parsley', 'salad-leaves', 'strawberry', 'blueberry', 'raspberry']) {
+    assert.ok(margin(product(id)) >= 0.36 && margin(product(id)) <= 0.4, `${id} carries a fragile-line margin`);
+  }
+});
+
+test('fragile lines mark down early, juicing and value bags go to lines that suit them', () => {
+  for (const id of ['iceberg', 'cos', 'coriander', 'basil', 'spring-onion', 'strawberry', 'cherry', 'banana', 'avocado', 'mango', 'peach', 'nectarine', 'watermelon']) {
+    assert.equal(product(id).markdownEarly, true, `${id} marks down early`);
+  }
+  for (const id of ['potato', 'brown-onion', 'pumpkin', 'gala', 'orange']) assert.equal(product(id).markdownEarly, false, id);
+  for (const id of ['orange', 'lemon', 'gala', 'cripps-pink', 'granny-smith', 'carrot']) assert.equal(product(id).juicing, true, `${id} can be juiced`);
+  for (const id of ['iceberg', 'cos', 'celery', 'salad-leaves', 'watermelon', 'cherry', 'lychee', 'pumpkin']) {
+    assert.equal(product(id).valueBag, false, `${id} does not go in a value bag`);
+  }
+});
+
+test('chilled lines sit in chilled zones; tomatoes, basil and stone fruit do not', () => {
+  const chilled = new Set(['z-leafy', 'z-herbs', 'z-prepacked', 'z-berries']);
+  for (const id of ['watermelon', 'strawberry', 'blueberry', 'raspberry', 'cherry', 'lychee', 'salad-bag', 'cucumber', 'capsicum']) {
+    assert.ok(chilled.has(product(id).zoneId), `${id} is chilled`);
+  }
+  for (const id of ['basil', 'truss-tomato', 'avocado', 'peach', 'nectarine', 'banana']) assert.ok(!chilled.has(product(id).zoneId), `${id} is ambient`);
+  assert.notEqual(product('peach').zoneId, product('strawberry').zoneId);
+  const hourly = (ids) => ids.reduce((s, id) => s + product(id).hourlyUnits, 0);
+  assert.ok(hourly(['gala', 'cripps-pink', 'granny-smith']) >= 7 && hourly(['gala', 'cripps-pink', 'granny-smith']) <= 8, 'apples kg/h');
+  assert.ok(product('potato').hourlyUnits >= 7 && product('potato').hourlyUnits <= 8, 'potatoes kg/h');
+  assert.ok(product('watermelon').hourlyUnits >= 4 && product('watermelon').hourlyUnits <= 5, 'watermelon quarters/h');
+  for (const id of ['salad-bag', 'spinach-bag']) assert.ok(product(id).hourlyUnits >= 4 && product(id).hourlyUnits <= 5, `${id} bags/h`);
+});
+
+// ---------------------------------------------------------------- who and when
+
+test('no date in the history comes before it starts', () => {
+  for (const d of stores) {
+    const start = dayStart(localDayNumber(d.store.demo.asOf, tz) - HISTORY_DAYS);
+    for (const r of d.reports) {
+      for (const [k, v] of Object.entries(r)) if (/At$/.test(k) && v) assert.ok(Date.parse(v) >= start, `${d.store.demo.asOf} ${r.id}.${k} = ${v}`);
+    }
+  }
+});
+
+test('a duplicate is closed as a duplicate, not worked as a gap, and comes from someone else', () => {
+  for (const d of stores) {
+    const byId = new Map(d.reports.map((r) => [r.id, r]));
+    const dups = d.reports.filter((r) => r.duplicateOf);
+    assert.ok(dups.length >= 10, `${dups.length} duplicates`);
+    for (const r of dups) {
+      assert.equal(r.outcome, undefined, `${r.id} has a gap outcome`);
+      assert.equal(r.refacedAt, undefined, `${r.id} was re-faced`);
+      if (r.status === 'done') assert.equal(r.resolution, 'duplicate', r.id);
+      assert.notEqual(r.reportedBy, byId.get(r.duplicateOf).reportedBy, `${r.id} reported by the same person as ${r.duplicateOf}`);
+    }
+  }
+});
+
+test('work is done by someone on shift, between 05:00 and half an hour after close', () => {
+  for (const d of stores) {
+    for (const r of d.reports) {
+      for (const [at, by] of [['resolvedAt', 'resolvedBy'], ['refacedAt', 'refacedBy']]) {
+        if (!r[at]) continue;
+        const who = `${d.store.demo.asOf} ${r.id} ${at}`;
+        assert.ok(r[by], `${who}: nobody`);
+        assert.ok(onShiftIds(d, r[at]).includes(r[by]), `${who}: ${r[by]} is not on shift`);
+        const { minutes } = localParts(r[at], tz);
+        assert.ok(minutes >= 5 * 60 && minutes < closeMinutes(d, r[at]) + 30, `${who} at ${localParts(r[at], tz).hour}:${localParts(r[at], tz).minute}`);
+      }
+    }
+  }
+});
+
+test('damaged stock is done when the lead confirms it, and an overnight wait ends after the next shift starts', () => {
+  const deferred = new Set();
+  for (const d of stores) {
+    const ledgerById = new Map(d.ledger.map((e) => [e.id, e]));
+    for (const r of d.reports) {
+      if (r.type !== 'damaged' || r.duplicateOf) continue;
+      if (r.status !== 'done') {
+        assert.equal(r.ledgerId, undefined, r.id);
+        continue;
+      }
+      const e = /** @type {any} */ (ledgerById.get(r.ledgerId));
+      assert.equal(e.decidedAt, r.resolvedAt, `${r.id}: done when confirmed`);
+      if (localDayNumber(e.decidedAt, tz) > localDayNumber(r.createdAt, tz)) {
+        assert.ok(localParts(e.decidedAt, tz).minutes >= 6 * 60 + 5, `${r.id}: ${e.decidedAt} is before the lead has started`);
+        deferred.add(`${r.id} ${e.decidedAt}`);
+      }
+    }
+  }
+  const times = [...deferred].map((x) => x.split(' ')[1]);
+  assert.ok(times.length >= 2, `${times.length} confirmed the next morning`);
+  assert.ok(new Set(times).size > times.length / 2, 'next-morning confirmations are spread out, not all on the stroke of the shift');
+});
+
+// ---------------------------------------------------------------- stock
+
+test('fragile lines rarely sell out, and a sold-out line takes no more damage that day', () => {
+  const early = new Set(demo.products.filter((p) => p.markdownEarly).map((p) => p.id));
+  const soldOut = demo.reports.filter((r) => r.type === 'gap' && !r.duplicateOf && r.outcome === 'out_until_delivery');
+  const earlyOut = soldOut.filter((r) => early.has(r.productId)).length;
+  assert.ok(earlyOut <= 30, `${earlyOut} sell-outs on fragile lines in 30 days`);
+  for (const g of soldOut) {
+    const day = localDayNumber(g.createdAt, tz);
+    const later = demo.reports.find(
+      (r) => r.type === 'damaged' && !r.duplicateOf && r.productId === g.productId && localDayNumber(r.createdAt, tz) === day && r.createdAt > g.createdAt,
+    );
+    assert.equal(later, undefined, `${later?.id} damages ${g.productId} after ${g.id} found it sold out`);
+  }
+});
+
+test('damage scales with how much of a line sells', () => {
+  const ratios = demo.reports
+    .filter((r) => r.type === 'damaged')
+    .map((r) => r.qty / (product(r.productId).hourlyUnits * 14))
+    .sort((a, b) => a - b);
+  const at = (q) => ratios[Math.floor(ratios.length * q)];
+  assert.ok(at(0.5) <= 0.1, `median damage is ${at(0.5).toFixed(3)} of a day's sales`);
+  assert.ok(at(0.95) <= 0.4, `95th percentile damage is ${at(0.95).toFixed(3)} of a day's sales`);
 });

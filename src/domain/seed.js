@@ -6,8 +6,9 @@
  * tops stock up (whole cases, with the odd over- or short-delivery), the
  * markdown walk runs today's list from expiry.js, damage and gaps are reported
  * through triage.js, and the lead's decisions go through disposition.js. So the
- * patterns come from the rules themselves: fragile, short-life lines (leafy
- * greens, herbs, berries) lose the most; potatoes and onions lose little.
+ * patterns come from the rules themselves: fragile, short-life lines on the
+ * multideck and in the berry chiller lose the most; potatoes, onions, apples
+ * and citrus lose little.
  *
  * Same seed and same `now` always give exactly the same data. Only the PRNG
  * below is used for randomness; no Math.random, no Date.now.
@@ -15,12 +16,15 @@
 
 import { decideDamaged, decideStock, optionFromKey, recommendDisposition, resolveGap } from './disposition.js';
 import { daysRemaining, markdownList } from './expiry.js';
-import { onShift } from './roster.js';
+import { nextShiftStart, onShift } from './roster.js';
 import { getSettings, storeTimeZone } from './store.js';
 import {
   MS_PER_MINUTE,
+  addDaysToKey,
   dateKeyFromDayNumber,
+  dayNumber,
   localDayNumber,
+  localParts,
   localToUtc,
   parseHHMM,
   toDate,
@@ -33,7 +37,7 @@ import { chooseAssignee, triage } from './triage.js';
  * @typedef {import('./expiry.js').Batch} Batch
  */
 
-export const DEFAULT_SEED = 28;
+export const DEFAULT_SEED = 11;
 /**
  * Reference moment for the scripted demo and the seed tests: Saturday
  * 28 Nov 2026, 09:40 in Sydney. Inside the Saturday peak window, and the
@@ -52,6 +56,10 @@ const WEEKDAY_DEMAND = [1.0, 0.9, 0.85, 0.9, 1.0, 1.1, 1.2];
 const SHOPPERS_PICK_NEWEST = 0.35;
 /** Share of reports handled within SLA. */
 const WITHIN_SLA = 0.82;
+/** Local minute before which nobody resolves anything (night fill aside). */
+const NIGHT_END = 5 * 60;
+/** Minutes after close the late shift keeps working. */
+const CLOSING_MINUTES = 30;
 
 /**
  * mulberry32: small, fast 32-bit PRNG. Same seed, same sequence.
@@ -108,16 +116,16 @@ const STORE = {
 const zone = (id, name, kind, [x, y, w, h], description) => ({ id, name, description, kind, rect: { x, y, w, h } });
 
 const ZONES = [
-  zone('z-leafy', 'Multideck: Leafy Greens', 'floor', [2, 4, 12, 30], 'Open multideck chiller: lettuce, spinach, Asian greens, broccoli, celery'),
-  zone('z-herbs', 'Multideck: Herbs & Salad', 'floor', [2, 36, 12, 20], 'Open multideck chiller: fresh herbs, spring onions, loose salad leaves'),
-  zone('z-prepacked', 'Multideck: Pre-packed Salad', 'floor', [2, 58, 12, 16], 'Open multideck chiller: bagged salad and spinach'),
-  zone('z-tomato', 'Tomatoes & Cucumbers', 'floor', [20, 6, 16, 16], 'Tomatoes, cucumbers, capsicum, avocados'),
-  zone('z-berries', 'Berries & Stone Fruit', 'floor', [20, 30, 16, 16], 'Punnet berries, peaches, cherries'),
-  zone('z-citrus', 'Citrus', 'floor', [42, 6, 16, 16], 'Oranges, mandarins, lemons'),
-  zone('z-tropical', 'Bananas & Tropical', 'floor', [42, 30, 16, 16], 'Bananas, mangoes, kiwifruit'),
+  zone('z-leafy', 'Multideck: Leafy Greens & Salad Veg', 'floor', [2, 4, 12, 30], 'Open multideck chiller: lettuce, spinach, Asian greens, broccoli, celery, cucumbers, capsicum, carrots'),
+  zone('z-herbs', 'Multideck: Herbs & Salad Leaves', 'floor', [2, 36, 12, 20], 'Open multideck chiller: coriander, parsley, spring onions, loose salad leaves'),
+  zone('z-prepacked', 'Multideck: Pre-packed & Cut Fruit', 'floor', [2, 58, 12, 16], 'Open multideck chiller: bagged salad, baby spinach, cut watermelon'),
+  zone('z-tomato', 'Tomatoes & Avocados', 'floor', [20, 6, 16, 16], 'Ambient display table: tomatoes, avocados, basil'),
+  zone('z-berries', 'Chilled Berries & Cherries', 'floor', [20, 30, 16, 16], 'Punnet chiller: berries, cherries, lychees'),
+  zone('z-citrus', 'Citrus & Kiwifruit', 'floor', [42, 6, 16, 16], 'Oranges, lemons, kiwifruit'),
+  zone('z-tropical', 'Bananas & Tropical', 'floor', [42, 30, 16, 16], 'Bananas, mangoes'),
   zone('z-apples', 'Apples & Pears', 'floor', [64, 6, 14, 40], 'Fruit run, apple and pear side'),
-  zone('z-ground', 'Potatoes, Onions & Pumpkin', 'floor', [82, 6, 14, 40], 'Fruit run, dry bulk side: potatoes, onions, pumpkin, carrots'),
-  zone('z-entrance', 'Seasonal Entrance Table', 'floor', [40, 78, 20, 14], 'Seasonal display by the entrance'),
+  zone('z-ground', 'Potatoes, Onions & Pumpkin', 'floor', [82, 6, 14, 40], 'Fruit run, dry bulk side: potatoes, sweet potatoes, onions, pumpkin'),
+  zone('z-entrance', 'Seasonal Entrance Table', 'floor', [40, 78, 20, 14], 'Summer stone fruit by the entrance: peaches, nectarines'),
   zone('z-markdown', 'Markdown Shelf', 'markdown', [82, 60, 14, 12], 'Yellow-sticker stock, value bags and juicing bags'),
 ];
 
@@ -145,58 +153,58 @@ function product(id, name, unit, costCents, sellCents, shelfLifeDays, hourlyUnit
 }
 
 const CATALOG = [
-  // Multideck: leafy greens
-  product('iceberg', 'Iceberg Lettuce', 'each', 180, 349, 5, 4, 'z-leafy', 12, { avgUnitKg: 0.6, early: true, valueBag: false }),
-  product('cos', 'Cos Lettuce', 'each', 160, 299, 4, 3, 'z-leafy', 12, { avgUnitKg: 0.4, early: true, valueBag: false }),
-  product('spinach', 'English Spinach', 'bunch', 180, 349, 3, 2, 'z-leafy', 12, { avgUnitKg: 0.35, early: true }),
-  product('bok-choy', 'Baby Bok Choy', 'bunch', 150, 299, 4, 2, 'z-leafy', 12, { avgUnitKg: 0.4, early: true }),
-  product('broccoli', 'Broccoli', 'kg', 380, 699, 5, 3, 'z-leafy', 5),
-  product('celery', 'Celery', 'each', 220, 399, 7, 1.5, 'z-leafy', 10, { avgUnitKg: 0.9, valueBag: false }),
-  // Multideck: herbs and salad
-  product('coriander', 'Coriander', 'bunch', 90, 249, 3, 2, 'z-herbs', 10, { avgUnitKg: 0.1, early: true }),
-  product('parsley', 'Flat-leaf Parsley', 'bunch', 90, 249, 4, 1.5, 'z-herbs', 10, { avgUnitKg: 0.1, early: true }),
-  product('basil', 'Basil', 'bunch', 120, 349, 3, 0.5, 'z-herbs', 10, { avgUnitKg: 0.08, early: true }),
-  product('spring-onion', 'Spring Onions', 'bunch', 90, 199, 5, 2, 'z-herbs', 12, { avgUnitKg: 0.15 }),
-  product('salad-leaves', 'Mixed Salad Leaves', 'kg', 1500, 2600, 3, 0.6, 'z-herbs', 2, { early: true, valueBag: false }),
-  // Multideck: pre-packed salad
-  product('salad-bag', 'Salad Mix 200 g', 'bag', 180, 349, 5, 3, 'z-prepacked', 10, { avgUnitKg: 0.2, early: true }),
-  product('spinach-bag', 'Baby Spinach 120 g', 'bag', 150, 299, 5, 3, 'z-prepacked', 10, { avgUnitKg: 0.12, early: true }),
-  // Tomatoes and cucumbers
-  product('truss-tomato', 'Truss Tomatoes', 'kg', 450, 799, 6, 2.5, 'z-tomato', 6),
-  product('cherry-tomato', 'Cherry Tomatoes 250 g', 'punnet', 180, 349, 6, 2.5, 'z-tomato', 10, { avgUnitKg: 0.25 }),
-  product('roma-tomato', 'Roma Tomatoes', 'kg', 350, 599, 6, 2, 'z-tomato', 5),
-  product('cucumber', 'Lebanese Cucumbers', 'kg', 350, 699, 6, 2.5, 'z-tomato', 5),
-  product('capsicum', 'Red Capsicum', 'kg', 550, 999, 7, 1.8, 'z-tomato', 5),
-  product('avocado', 'Hass Avocados', 'each', 120, 250, 4, 10, 'z-tomato', 20, { avgUnitKg: 0.2 }),
-  // Citrus
-  product('orange', 'Valencia Oranges', 'kg', 180, 399, 14, 4, 'z-citrus', 15, { juicing: true }),
-  product('mandarin', 'Imperial Mandarins', 'kg', 300, 599, 10, 2, 'z-citrus', 10),
-  product('lemon', 'Lemons', 'each', 40, 89, 14, 5, 'z-citrus', 40, { avgUnitKg: 0.13 }),
+  // Multideck: leafy greens and salad veg
+  product('iceberg', 'Iceberg Lettuce', 'each', 180, 290, 5, 3, 'z-leafy', 12, { avgUnitKg: 0.6, early: true, valueBag: false }),
+  product('cos', 'Cos Lettuce', 'each', 185, 300, 4, 2.5, 'z-leafy', 12, { avgUnitKg: 0.4, early: true, valueBag: false }),
+  product('spinach', 'English Spinach', 'bunch', 215, 350, 3, 2, 'z-leafy', 12, { avgUnitKg: 0.25, early: true }),
+  product('bok-choy', 'Baby Bok Choy', 'bunch', 185, 300, 4, 2, 'z-leafy', 12, { avgUnitKg: 0.25, early: true }),
+  product('broccoli', 'Broccoli', 'kg', 435, 690, 5, 3, 'z-leafy', 5),
+  product('celery', 'Celery', 'each', 245, 390, 7, 1.5, 'z-leafy', 10, { avgUnitKg: 0.9, valueBag: false }),
+  product('cucumber', 'Lebanese Cucumbers', 'kg', 320, 490, 6, 2.5, 'z-leafy', 5),
+  product('capsicum', 'Red Capsicum', 'kg', 645, 990, 7, 1.8, 'z-leafy', 5),
+  product('carrot', 'Carrots', 'kg', 180, 250, 14, 4, 'z-leafy', 10, { juicing: true }),
+  // Multideck: herbs and salad leaves
+  product('coriander', 'Coriander', 'bunch', 205, 330, 3, 2, 'z-herbs', 10, { avgUnitKg: 0.1, early: true }),
+  product('parsley', 'Flat-leaf Parsley', 'bunch', 205, 330, 4, 1.5, 'z-herbs', 10, { avgUnitKg: 0.1, early: true }),
+  product('spring-onion', 'Spring Onions', 'bunch', 125, 200, 5, 2, 'z-herbs', 12, { avgUnitKg: 0.15, early: true }),
+  product('salad-leaves', 'Mixed Salad Leaves', 'kg', 1085, 1750, 3, 0.2, 'z-herbs', 1, { early: true, valueBag: false }),
+  // Multideck: pre-packed and cut fruit
+  product('salad-bag', 'Salad Mix 200 g', 'bag', 215, 350, 5, 4.5, 'z-prepacked', 10, { avgUnitKg: 0.2, early: true }),
+  product('spinach-bag', 'Baby Spinach 120 g', 'bag', 185, 300, 5, 4, 'z-prepacked', 10, { avgUnitKg: 0.12, early: true }),
+  product('watermelon', 'Seedless Watermelon Quarter', 'each', 320, 500, 3, 4.5, 'z-prepacked', 8, { avgUnitKg: 2, early: true, valueBag: false }),
+  // Tomatoes and avocados (ambient)
+  product('truss-tomato', 'Truss Tomatoes', 'kg', 645, 990, 6, 2.5, 'z-tomato', 6),
+  product('cherry-tomato', 'Cherry Tomatoes 250 g', 'punnet', 228, 350, 6, 2.5, 'z-tomato', 10, { avgUnitKg: 0.25 }),
+  product('roma-tomato', 'Roma Tomatoes', 'kg', 560, 850, 6, 2, 'z-tomato', 5),
+  product('avocado', 'Hass Avocados', 'each', 165, 250, 4, 10, 'z-tomato', 20, { avgUnitKg: 0.2, early: true }),
+  product('basil', 'Basil', 'bunch', 215, 350, 3, 1.2, 'z-tomato', 10, { avgUnitKg: 0.08, early: true }),
+  // Citrus and kiwifruit
+  product('orange', 'Valencia Oranges', 'kg', 255, 390, 14, 4, 'z-citrus', 15, { juicing: true }),
+  product('lemon', 'Lemons', 'each', 65, 100, 14, 5, 'z-citrus', 40, { avgUnitKg: 0.13, juicing: true }),
+  product('kiwifruit', 'Green Kiwifruit', 'each', 78, 120, 10, 3, 'z-citrus', 30, { avgUnitKg: 0.11 }),
   // Apples and pears
-  product('gala', 'Royal Gala Apples', 'kg', 250, 499, 21, 6, 'z-apples', 12, { juicing: true }),
-  product('cripps-pink', 'Cripps Pink Apples', 'kg', 300, 599, 21, 4, 'z-apples', 12, { juicing: true }),
-  product('granny-smith', 'Granny Smith Apples', 'kg', 250, 499, 21, 3, 'z-apples', 12, { juicing: true }),
-  product('packham', 'Packham Pears', 'kg', 250, 499, 10, 2.5, 'z-apples', 12),
-  // Berries and stone fruit
-  product('strawberry', 'Strawberries 250 g', 'punnet', 200, 399, 4, 8, 'z-berries', 12, { avgUnitKg: 0.25, early: true }),
-  product('blueberry', 'Blueberries 125 g', 'punnet', 280, 499, 5, 5, 'z-berries', 12, { avgUnitKg: 0.125, early: true }),
-  product('raspberry', 'Raspberries 125 g', 'punnet', 380, 699, 3, 1.5, 'z-berries', 12, { avgUnitKg: 0.125, early: true }),
-  product('peach', 'Yellow Peaches', 'kg', 450, 799, 4, 2.5, 'z-berries', 5, { early: true }),
-  product('cherry', 'Cherries', 'kg', 900, 1499, 5, 2, 'z-berries', 5, { early: true }),
+  product('gala', 'Royal Gala Apples', 'kg', 460, 690, 14, 3.5, 'z-apples', 12, { juicing: true }),
+  product('cripps-pink', 'Cripps Pink Apples', 'kg', 520, 790, 14, 2.5, 'z-apples', 12, { juicing: true }),
+  product('granny-smith', 'Granny Smith Apples', 'kg', 460, 690, 21, 1.5, 'z-apples', 12, { juicing: true }),
+  product('packham', 'Packham Pears', 'kg', 325, 490, 10, 2.5, 'z-apples', 12),
+  // Chilled berries and cherries
+  product('strawberry', 'Strawberries 250 g', 'punnet', 248, 400, 4, 8, 'z-berries', 12, { avgUnitKg: 0.25, early: true }),
+  product('blueberry', 'Blueberries 125 g', 'punnet', 240, 390, 5, 5, 'z-berries', 12, { avgUnitKg: 0.125, early: true }),
+  product('raspberry', 'Raspberries 125 g', 'punnet', 280, 450, 3, 1.5, 'z-berries', 12, { avgUnitKg: 0.125, early: true }),
+  product('cherry', 'Cherries', 'kg', 1360, 2190, 5, 2, 'z-berries', 5, { early: true, valueBag: false }),
+  product('lychee', 'Lychees', 'kg', 1600, 2590, 5, 0.3, 'z-berries', 2, { early: true, valueBag: false }),
   // Bananas and tropical
-  product('banana', 'Cavendish Bananas', 'kg', 200, 399, 5, 15, 'z-tropical', 13),
-  product('mango', 'Kensington Pride Mangoes', 'each', 150, 299, 4, 6, 'z-tropical', 16, { avgUnitKg: 0.45 }),
-  product('kiwifruit', 'Green Kiwifruit', 'each', 40, 89, 10, 3, 'z-tropical', 30, { avgUnitKg: 0.09 }),
+  product('banana', 'Cavendish Bananas', 'kg', 280, 390, 5, 15, 'z-tropical', 13, { early: true }),
+  product('mango', 'Kensington Pride Mangoes', 'each', 195, 300, 4, 6, 'z-tropical', 16, { avgUnitKg: 0.45, early: true }),
   // Dry bulk: potatoes, onions, pumpkin
-  product('potato', 'Washed Potatoes', 'kg', 150, 349, 21, 5, 'z-ground', 10),
-  product('brown-onion', 'Brown Onions', 'kg', 120, 299, 30, 4, 'z-ground', 10),
-  product('red-onion', 'Red Onions', 'kg', 200, 449, 30, 1.5, 'z-ground', 10),
-  product('sweet-potato', 'Sweet Potatoes', 'kg', 250, 499, 21, 2.5, 'z-ground', 10),
-  product('pumpkin', 'Butternut Pumpkin', 'kg', 150, 349, 21, 2, 'z-ground', 10),
-  product('carrot', 'Carrots', 'kg', 120, 249, 14, 4, 'z-ground', 10),
-  // Seasonal entrance table
-  product('watermelon', 'Seedless Watermelon Quarter', 'each', 150, 349, 3, 2, 'z-entrance', 8, { avgUnitKg: 2, early: true, valueBag: false }),
-  product('lychee', 'Lychees', 'kg', 1000, 1799, 5, 0.3, 'z-entrance', 5),
+  product('potato', 'Washed Potatoes', 'kg', 250, 350, 14, 7.5, 'z-ground', 10),
+  product('brown-onion', 'Brown Onions', 'kg', 300, 420, 30, 4, 'z-ground', 10),
+  product('red-onion', 'Red Onions', 'kg', 320, 450, 21, 1.5, 'z-ground', 10),
+  product('sweet-potato', 'Sweet Potatoes', 'kg', 350, 490, 14, 2.5, 'z-ground', 10),
+  product('pumpkin', 'Butternut Pumpkin', 'kg', 250, 350, 21, 2, 'z-ground', 10, { valueBag: false }),
+  // Seasonal entrance table: summer stone fruit
+  product('peach', 'Yellow Peaches', 'kg', 385, 590, 4, 2.5, 'z-entrance', 5, { early: true }),
+  product('nectarine', 'Yellow Nectarines', 'kg', 385, 590, 4, 2, 'z-entrance', 5, { early: true }),
 ];
 
 const STAFF = [
@@ -227,7 +235,7 @@ const SHIFT_PLAN = [
   ['S04', [0], '07:00', '15:30'],
   ['S07', [0], '07:00', '15:30'],
   ['S06', [0], '15:00', '20:30'],
-  ['S08', [0, 1, 2, 3, 4], '22:00', '04:00'], // night fill
+  ['S08', [0, 1, 2, 3, 4, 5], '22:00', '04:00'], // night fill, Sunday to Friday nights
 ];
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -246,9 +254,11 @@ function buildShifts() {
 const roundQty = (p, q) => (p.unit === 'kg' ? Math.round(q * 10) / 10 : Math.round(q));
 /** @param {Product} p */
 const minUnit = (p) => (p.unit === 'kg' ? 0.5 : 1);
+/** Most one damage report covers, short of a dropped case: a box corner or part of a display. */
+const damageCap = (p) => (p.unit === 'kg' ? 6 : 12);
 
 /** Damage weight: busier, fragile, short-life lines get damaged more. */
-const damageWeight = (p) => Math.sqrt(p.hourlyUnits) * (p.markdownEarly ? 2.5 : 1) * Math.min(3, 10 / p.shelfLifeDays);
+const damageWeight = (p) => Math.sqrt(p.hourlyUnits) * (p.markdownEarly ? 2.5 : 1) * Math.sqrt(10 / p.shelfLifeDays);
 
 /** @param {Product} p */
 function gradeWeights(p) {
@@ -335,7 +345,7 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
   /**
    * Who confirms a disposition, and when: the lead on shift at `at`, or, when
    * no lead is on (Sunday evening, after close), the next lead to start a
-   * shift; the stock is set aside for them until then.
+   * shift, a little after they come on; the stock is set aside until then.
    * @param {Date} at
    * @returns {{by: string, at: Date}}
    */
@@ -357,11 +367,34 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
       }
     }
     if (!next) throw new Error('The demo roster has no lead shifts');
-    return next;
+    return { by: next.by, at: new Date(next.at.getTime() + rng.int(5, 30) * MS_PER_MINUTE) };
   };
   const whoAt = (at, zoneId) =>
     chooseAssignee({ zoneId, zones, staff, shifts, openReports: [], now: at, store }).assignee?.staffId ?? null;
   const statusAt = (a, t) => (a.resolvedAt <= t ? 'done' : a.refacedAt !== null && a.refacedAt <= t ? 'waiting' : 'open');
+  const onShiftId = (ms, id) => id !== null && onShiftAt(new Date(ms)).some((e) => e.member.id === id);
+  /** Closing time (local minutes) of a day. */
+  const closeOn = (dayKey) =>
+    parseHHMM(/** @type {any} */ (settings.tradingHours.find((w) => w.days.includes(weekdayOfDayNumber(dayNumber(dayKey))))).end);
+  /** `ms` if someone is on shift then, else when the next shift starts. */
+  const firstCoveredAt = (ms) =>
+    onShiftAt(new Date(ms)).length > 0 ? ms : /** @type {Date} */ (nextShiftStart({ staff, shifts, now: new Date(ms), timeZone: tz })).getTime();
+  /**
+   * When work planned for `ms` actually happens: between 05:00 and half an
+   * hour after close with someone on shift; otherwise a little after the
+   * next shift comes on.
+   */
+  const workTime = (ms) => {
+    const p = localParts(ms, tz);
+    const close = closeOn(p.dateKey);
+    if (p.minutes >= NIGHT_END && p.minutes < close + CLOSING_MINUTES && onShiftAt(new Date(ms)).length > 0) return ms;
+    let from = ms;
+    if (p.minutes < NIGHT_END) from = localToUtc(p.dateKey, NIGHT_END, tz).getTime();
+    else if (p.minutes >= close + CLOSING_MINUTES) from = localToUtc(addDaysToKey(p.dateKey, 1), NIGHT_END, tz).getTime();
+    return firstCoveredAt(from) + rng.int(5, 30) * MS_PER_MINUTE;
+  };
+  /** Who did the work at `ms`: `preferred` if on shift then, else whoever triage would pick. */
+  const resolverAt = (ms, zoneId, preferred) => (onShiftId(ms, preferred) ? preferred : whoAt(new Date(ms), zoneId));
 
   for (let day = firstDay - WARMUP_DAYS; day <= today; day += 1) {
     const record = day >= firstDay;
@@ -380,8 +413,11 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
     // 1. Morning delivery: top up to roughly today's demand, in whole cases.
     for (const p of products) {
       const expected = p.hourlyUnits * hours * WEEKDAY_DEMAND[weekday];
-      const target = expected * (p.shelfLifeDays >= 10 ? rng.float(1.5, 2) : rng.float(1.25, 1.6));
-      const need = target - sellable(p, deliveryAt, 2);
+      // Short-life lines carry nothing over, so they are ordered tighter.
+      const cover = p.shelfLifeDays >= 10 ? rng.float(1.5, 2) : p.shelfLifeDays <= 3 ? rng.float(1.05, 1.3) : rng.float(1.25, 1.6);
+      const target = expected * cover;
+      // Stock the walk will mark down today does not count towards the order.
+      const need = target - sellable(p, deliveryAt, p.markdownEarly ? 3 : 2);
       const size = /** @type {number} */ (caseQty.get(p.id));
       let order = need > 0 ? Math.ceil(need / size) * size : 0;
       const event = rng.next();
@@ -432,30 +468,55 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
     }
 
     // 4. Reports.
-    /** @type {{minute: number, report: any, onHand?: number}[]} */
+    /** @type {{minute: number, report: any, onHand?: number, copyOf?: any, reportedBy?: string|null}[]} */
     let drafts = [];
     if (record) {
       const target = weekday === 1 ? rng.int(22, 30) : weekday === 6 ? rng.int(18, 28) : rng.int(15, 26);
       const damagedTarget = weekday === 1 ? rng.int(10, 13) : rng.int(4, 7);
       const hazardCount = rng.int(0, 2);
       const priceCount = rng.int(1, 3);
-      // Damage: Mondays (after the weekend delivery) see the most.
-      let damaged = 0;
+      const span = close - open;
+      /** @type {Map<string, {minute: number, qty: number}[]>} damage taken off the shelf, in time order */
+      const damage = new Map(products.map((p) => [p.id, []]));
+      /** On the shelf at `minute`: today's stock less steady sales and earlier damage. */
+      const onHandAt = (p, minute) => {
+        let q = avail.get(p.id) - (demand.get(p.id) * (minute - open)) / span;
+        for (const e of /** @type {any[]} */ (damage.get(p.id))) if (e.minute <= minute) q -= e.qty;
+        return Math.max(0, q);
+      };
+      /** Minute the shelf runs empty, or null if it lasts to close. */
+      const soldOutAt = (p) => {
+        const rate = demand.get(p.id) / span;
+        if (!(rate > 0)) return null;
+        let left = avail.get(p.id);
+        let from = open;
+        for (const e of /** @type {any[]} */ (damage.get(p.id))) {
+          if (from + left / rate <= e.minute) break;
+          left -= rate * (e.minute - from) + e.qty;
+          from = e.minute;
+          if (left <= 0) return from;
+        }
+        const at = from + left / rate;
+        return at < close ? Math.floor(at) : null;
+      };
+      // Damage: Mondays (after the weekend delivery) see the most. Taken in
+      // time order, so it comes out of what is still on the shelf.
+      const damageMinutes = [];
       for (let i = 0; i < damagedTarget; i += 1) {
+        damageMinutes.push(rng.chance(0.7) ? rng.int(open, Math.min(open + 360, close - 30)) : rng.int(open, close - 30));
+      }
+      damageMinutes.sort((x, y) => x - y);
+      let damaged = 0;
+      for (const minute of damageMinutes) {
         for (let attempt = 0; attempt < 6; attempt += 1) {
           const p = rng.weighted(products, damageWeight);
           const size = /** @type {number} */ (caseQty.get(p.id));
-          let want;
-          if (rng.chance(0.06)) want = size * rng.int(1, 2); // dropped case
-          else if (p.unit === 'kg') want = rng.int(2, 16) / 2;
-          else if ((p.avgUnitKg ?? 1) < 0.15) want = rng.int(4, 15);
-          else want = rng.int(3, 12);
-          const qty = roundQty(p, Math.min(want, avail.get(p.id) * 0.5));
+          // A dropped case now and then; otherwise a share of the day's sales, up to a box corner.
+          const want = rng.chance(0.06) ? size * rng.int(1, 2) : Math.min(demand.get(p.id) * rng.float(0.03, 0.12), damageCap(p));
+          const qty = roundQty(p, Math.min(want, onHandAt(p, minute) * 0.5));
           if (qty < minUnit(p)) continue;
-          avail.set(p.id, roundQty(p, avail.get(p.id) - qty));
-          const minute = rng.chance(0.7) ? rng.int(open, Math.min(open + 360, close - 30)) : rng.int(open, close - 30);
-          const w = gradeWeights(p);
-          drafts.push({ minute, report: { type: 'damaged', zoneId: p.zoneId, productId: p.id, qty, grade: pickKey(rng, w) } });
+          /** @type {any[]} */ (damage.get(p.id)).push({ minute, qty });
+          drafts.push({ minute, report: { type: 'damaged', zoneId: p.zoneId, productId: p.id, qty, grade: pickKey(rng, gradeWeights(p)) } });
           damaged += 1;
           break;
         }
@@ -465,14 +526,11 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
       const stockout = new Map();
       const soldOut = [];
       for (const p of products) {
-        const a = avail.get(p.id);
-        const d = demand.get(p.id);
-        if (d > a) {
-          const minute = open + Math.floor((a / d) * (close - open));
-          stockout.set(p.id, minute);
-          const noticed = minute + rng.int(5, 30);
-          if (noticed < close - 15) soldOut.push({ minute: noticed, report: { type: 'gap', zoneId: p.zoneId, productId: p.id, facingsEmpty: rng.int(1, 3) }, onHand: 0 });
-        }
+        const minute = soldOutAt(p);
+        if (minute === null) continue;
+        stockout.set(p.id, minute);
+        const noticed = minute + rng.int(5, 30);
+        if (noticed < close - 15) soldOut.push({ minute: noticed, report: { type: 'gap', zoneId: p.zoneId, productId: p.id, facingsEmpty: rng.int(1, 3) }, onHand: 0 });
       }
       soldOut.sort((x, y) => x.minute - y.minute);
       const room = Math.max(0, target - damaged - hazardCount - priceCount - 3);
@@ -483,8 +541,7 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
         const minute = peak && rng.chance(0.5) ? rng.int(peak.start, peak.end - 1) : rng.int(open, close - 16);
         const candidates = products.filter((p) => !stockout.has(p.id) || /** @type {number} */ (stockout.get(p.id)) > minute);
         const p = rng.weighted(candidates.length > 0 ? candidates : products, (x) => x.hourlyUnits);
-        const elapsed = (minute - open) / (close - open);
-        const onHand = Math.max(minUnit(p), roundQty(p, avail.get(p.id) - demand.get(p.id) * elapsed));
+        const onHand = Math.max(minUnit(p), roundQty(p, onHandAt(p, minute)));
         drafts.push({ minute, report: { type: 'gap', zoneId: p.zoneId, productId: p.id, facingsEmpty: rng.int(1, 3) }, onHand });
       }
       for (let i = 0; i < hazardCount; i += 1) {
@@ -508,7 +565,7 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
         const window = settings.duplicateWindowMinutes[/** @type {'gap'} */ (src.report.type)];
         const minute = src.minute + rng.int(3, Math.min(25, window - 5));
         if (minute >= close - 5) return draft;
-        return { minute, report: { ...src.report }, onHand: src.onHand };
+        return { minute, report: { ...src.report }, onHand: src.onHand, copyOf: src };
       });
       drafts.sort((x, y) => x.minute - y.minute);
     }
@@ -518,6 +575,7 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
       const createdAt = at(draft.minute);
       const t = createdAt.getTime();
       if (t > nowMs) continue;
+      const on = onShiftAt(createdAt);
       active = active.filter((a) => a.resolvedAt > t);
       const openReports = active.map((a) => {
         const status = statusAt(a, t);
@@ -534,7 +592,6 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
       });
       reportSeq += 1;
       const id = `R-${String(reportSeq).padStart(4, '0')}`;
-      const on = onShiftAt(createdAt);
       const input = { id, ...draft.report, createdAt: createdAt.toISOString() };
       const batches =
         draft.report.type === 'gap'
@@ -543,9 +600,17 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
             : []
           : undefined;
       const result = triage(input, { products, zones, staff, shifts, openReports, batches, now: createdAt, store });
+      // A repeat report comes from someone other than whoever reported it
+      // first; with nobody else on shift it is not made at all.
+      const first = new Set([draft.copyOf?.reportedBy, active.find((a) => a.report.id === result.duplicateOf)?.report.reportedBy].filter(Boolean));
+      const reporters = on.filter((e) => !first.has(e.member.id));
+      if (first.size > 0 && reporters.length === 0) {
+        reportSeq -= 1;
+        continue;
+      }
       const report = {
         ...input,
-        reportedBy: on.length > 0 ? rng.pick(on).member.id : null,
+        reportedBy: reporters.length > 0 ? rng.pick(reporters).member.id : null,
         priority: result.priority,
         slaMinutes: result.slaMinutes,
         dueAt: result.dueAt,
@@ -555,56 +620,56 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
         atRiskCents: result.atRiskCents,
         status: 'open',
       };
-      const outOfStock = report.type === 'gap' && /** @type {any} */ (result.recommendation).action === 'out_until_delivery';
+      draft.reportedBy = report.reportedBy;
+      const prod = /** @type {Product} */ (products.find((x) => x.id === report.productId));
+      const outOfStock = report.type === 'gap' && !report.duplicateOf && /** @type {any} */ (result.recommendation).action === 'out_until_delivery';
+      const by = report.assigneeId;
+      const zoneId = report.zoneId;
       let resolvedAt;
       let refacedAt = null;
       let expectedDeliveryAt = null;
       if (report.duplicateOf) {
-        resolvedAt = t + rng.int(2, 15) * MS_PER_MINUTE;
+        resolvedAt = workTime(t + rng.int(2, 15) * MS_PER_MINUTE);
       } else if (outOfStock) {
-        refacedAt = t + Math.round(report.slaMinutes * rng.float(0.2, 0.9)) * MS_PER_MINUTE;
+        const faced = workTime(t + Math.round(report.slaMinutes * rng.float(0.2, 0.9)) * MS_PER_MINUTE);
         expectedDeliveryAt = toDate(/** @type {any} */ (result.recommendation).nextDeliveryAt).getTime();
-        resolvedAt = expectedDeliveryAt + rng.int(20, 75) * MS_PER_MINUTE;
+        resolvedAt = firstCoveredAt(expectedDeliveryAt) + rng.int(20, 75) * MS_PER_MINUTE;
+        refacedAt = faced < expectedDeliveryAt ? faced : null;
       } else {
         const factor = rng.chance(WITHIN_SLA) ? rng.float(0.25, 1) : rng.float(1.05, 2.2);
-        resolvedAt = t + Math.max(1, Math.round(report.slaMinutes * factor)) * MS_PER_MINUTE;
+        resolvedAt = workTime(t + Math.max(1, Math.round(report.slaMinutes * factor)) * MS_PER_MINUTE);
       }
-      const by = report.assigneeId;
+      // Damaged stock is only done once a lead has confirmed what happens to it.
+      const confirmed = report.type === 'damaged' && !report.duplicateOf ? leadConfirmation(new Date(resolvedAt)) : null;
+      if (confirmed) resolvedAt = confirmed.at.getTime();
+      if (refacedAt !== null && refacedAt <= nowMs) {
+        Object.assign(report, resolveGap({ report, outcome: 'out_until_delivery', at: new Date(refacedAt), by: resolverAt(refacedAt, zoneId, by), product: prod, store }));
+      }
       if (resolvedAt <= nowMs) {
         const doneAt = new Date(resolvedAt);
-        const resolvedBy = (outOfStock ? whoAt(doneAt, report.zoneId) : by) ?? whoAt(doneAt, report.zoneId);
-        if (report.type === 'gap') {
-          if (outOfStock) Object.assign(report, resolveGap({ report, outcome: 'out_until_delivery', at: new Date(/** @type {number} */ (refacedAt)), by: by ?? resolvedBy, product: products.find((p) => p.id === report.productId), store }));
-          Object.assign(report, resolveGap({ report, outcome: 'restock', at: doneAt, by: resolvedBy, store }));
-        } else {
-          Object.assign(report, { status: 'done', resolvedAt: doneAt.toISOString(), resolvedBy });
-        }
-        if (report.duplicateOf) report.resolution = 'duplicate';
-        if (report.type === 'damaged' && !report.duplicateOf) {
-          const p = /** @type {Product} */ (products.find((x) => x.id === report.productId));
-          const rec = recommendDisposition({ product: p, qty: report.qty, grade: report.grade, store });
+        if (report.duplicateOf) {
+          Object.assign(report, { status: 'done', resolvedAt: doneAt.toISOString(), resolvedBy: resolverAt(resolvedAt, zoneId, by), resolution: 'duplicate' });
+        } else if (report.type === 'gap') {
+          Object.assign(report, resolveGap({ report, outcome: 'restock', at: doneAt, by: resolverAt(resolvedAt, zoneId, outOfStock ? null : by), store }));
+        } else if (confirmed) {
+          Object.assign(report, { status: 'done', resolvedAt: doneAt.toISOString(), resolvedBy: onShiftId(resolvedAt, by) ? by : confirmed.by });
+          const rec = recommendDisposition({ product: prod, qty: report.qty, grade: report.grade, store });
           let option = optionFromKey(rec.key);
           if (report.grade !== 'C' && rng.chance(0.15)) {
             const others = rec.alternatives.filter((a) => a.key !== rec.key);
             if (others.length > 0) option = optionFromKey(rng.pick(others).key);
           }
-          // Not yet confirmed if the next lead only comes on after now.
-          const confirmed = leadConfirmation(doneAt);
-          if (confirmed.at.getTime() <= nowMs) {
-            const entry = decideDamaged({ id: '', report, product: p, option, decidedBy: confirmed.by, decidedAt: confirmed.at, store });
-            ledger.push(entry);
-            ledgerReport.set(entry, report);
-          }
+          const entry = decideDamaged({ id: '', report, product: prod, option, decidedBy: confirmed.by, decidedAt: confirmed.at, store });
+          ledger.push(entry);
+          ledgerReport.set(entry, report);
+        } else {
+          Object.assign(report, { status: 'done', resolvedAt: doneAt.toISOString(), resolvedBy: resolverAt(resolvedAt, zoneId, by) });
         }
-      } else if (refacedAt !== null && refacedAt <= nowMs) {
-        Object.assign(report, resolveGap({ report, outcome: 'out_until_delivery', at: new Date(refacedAt), by: by ?? whoAt(new Date(refacedAt), report.zoneId), product: products.find((p) => p.id === report.productId), store }));
       }
       reports.push(report);
       active.push({ report, resolvedAt, refacedAt, expectedDeliveryAt });
       // A real (not duplicate) damage report takes the stock off the shelf.
-      if (report.type === 'damaged' && !report.duplicateOf) {
-        consume(/** @type {Product} */ (products.find((x) => x.id === report.productId)), report.qty, createdAt);
-      }
+      if (report.type === 'damaged' && !report.duplicateOf) consume(prod, report.qty, createdAt);
     }
 
     // 6. Sales for the day (up to now for today).

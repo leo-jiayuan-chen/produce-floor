@@ -42,7 +42,7 @@ test('the markdown list totals the rows and filters by zone', () => {
   assert.equal(all.totalAtCost.cents, all.items.reduce((n, i) => n + i.atCost.cents, 0));
   for (const i of all.items) assert.ok(isMoney(i.atCost) && isMoney(i.recovers) && i.action && i.decision);
   const herbs = markdownView(s, { now: NOW, zone: 'herbs' });
-  assert.ok(herbs.items.every((i) => i.zone === 'Multideck: Herbs & Salad'));
+  assert.ok(herbs.items.every((i) => i.zone === 'Multideck: Herbs & Salad Leaves'));
   assert.equal(markdownView(s, { now: NOW, zone: 'deli' }).needZone, true);
 });
 

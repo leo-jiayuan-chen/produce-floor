@@ -3,7 +3,7 @@
  * Prints a quick look at the demo store: what is in it, this morning's
  * markdown list, how three sample reports are triaged, and last week's shrink.
  *
- *   node scripts/demo.js [--now 2026-11-27T22:40:00.000Z] [--seed 28]
+ *   node scripts/demo.js [--now 2026-11-27T22:40:00.000Z] [--seed 11]
  */
 
 import { markdownList } from '../src/domain/expiry.js';
@@ -51,7 +51,7 @@ const openReports = reports.filter(isUnresolved);
 const samples = [
   { id: 'R-DEMO-1', type: 'hazard', zoneId: 'z-leafy', kind: 'wet_floor', createdAt: now, status: 'open' },
   { id: 'R-DEMO-2', type: 'damaged', zoneId: 'z-berries', productId: 'strawberry', qty: 3, grade: 'C', createdAt: now, status: 'open' },
-  { id: 'R-DEMO-3', type: 'gap', zoneId: 'z-tropical', productId: 'kiwifruit', facingsEmpty: 2, createdAt: now, status: 'open' },
+  { id: 'R-DEMO-3', type: 'gap', zoneId: 'z-citrus', productId: 'kiwifruit', facingsEmpty: 2, createdAt: now, status: 'open' },
 ];
 for (const report of samples) {
   const r = triage(report, { products, zones, staff, shifts, openReports, batches, now, store });

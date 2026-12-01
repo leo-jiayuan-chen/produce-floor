@@ -91,13 +91,13 @@ const ZONE_WORDS = [
   ['z-leafy', /\b(leafy|lettuce|greens|multideck a|bay [123])\b/],
   ['z-herbs', /\b(herbs?|salad leaves|bay [456])\b/],
   ['z-prepacked', /\b(pre-?packed|bagged salad|bay [789])\b/],
-  ['z-tomato', /\b(tomato(es)?|cucumbers?)\b/],
-  ['z-berries', /\b(berry|berries|stone fruit|punnet chiller)\b/],
-  ['z-citrus', /\bcitrus\b/],
+  ['z-tomato', /\b(tomato(es)?|avocados?|avos?)\b/],
+  ['z-berries', /\b(berry|berries|cherries|punnet chiller)\b/],
+  ['z-citrus', /\b(citrus|kiwi(fruit)?)\b/],
   ['z-tropical', /\b(tropical|bananas?)\b/],
   ['z-apples', /\b(apples?|pears?|fruit run)\b/],
   ['z-ground', /\b(potato(es)?|onions?|pumpkins?|bulk bins?)\b/],
-  ['z-entrance', /\b(entrance|seasonal|front table)\b/],
+  ['z-entrance', /\b(entrance|seasonal|front table|stone fruit)\b/],
   ['z-markdown', /\b(markdown|yellow sticker|reduced shelf)\b/],
 ];
 

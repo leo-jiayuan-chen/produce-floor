@@ -32,7 +32,7 @@ test('the triage note carries priority, due time, the action, money and reasons'
   const body = flat(triageComment(straw, { store: data.store, staff: data.staff, suggestion: 'Dump', assignedInJira: false }));
   assert.match(body, /^P2 · High · respond by \d\d:\d\d \(30 min\)/);
   assert.match(body, /Do: Dump/);
-  assert.match(body, /At risk: \$12\.00 at cost/);
+  assert.match(body, /At risk: \$14\.88 at cost/);
   assert.match(body, /On it: Aisha Rahman \(no Jira account linked/);
   for (const r of straw.reasons) assert.ok(body.includes(r));
 

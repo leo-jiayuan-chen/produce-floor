@@ -40,7 +40,7 @@ test('gaps, price tags and hazards each get their own fields', () => {
   assert.equal(gap.report.type, 'gap');
   assert.equal(gap.report.facingsEmpty, 3);
 
-  const price = reportFromText('Mandarins ticket shows the wrong price', ctx);
+  const price = reportFromText('Nectarines ticket shows the wrong price', ctx);
   assert.equal(price.report.type, 'price');
   assert.equal(price.report.issue, 'wrong_price');
   assert.equal(reportFromText('No price tag on the lemons', ctx).report.issue, 'missing');
