@@ -144,13 +144,13 @@ export function juicingPlan(product, qty, store) {
 }
 
 /**
- * Options that are allowed for this stock. Grade C can only be dumped; graded
- * A/B damaged stock is never dumped. Ungraded stock (date-driven) may be.
- * @param {{product: Product, qty: number, grade?: Grade, store?: Partial<Store>}} args
+ * Options that are allowed for this stock. Grade C and stock past its shelf
+ * life can only be dumped; anything else is never dumped.
+ * @param {{product: Product, qty: number, grade?: Grade, expired?: boolean, store?: Partial<Store>}} args
  * @returns {Option[]}
  */
-export function allowedOptions({ product, qty, grade, store }) {
-  if (grade === 'C') return [{ action: 'dump' }];
+export function allowedOptions({ product, qty, grade, expired = false, store }) {
+  if (grade === 'C' || expired) return [{ action: 'dump' }];
   /** @type {Option[]} */
   const options = [
     { action: 'markdown', discountPct: 30 },
@@ -158,7 +158,6 @@ export function allowedOptions({ product, qty, grade, store }) {
   ];
   if (valueBagPlan(product, qty, store)) options.push({ action: 'value_bag' });
   if (juicingPlan(product, qty, store)) options.push({ action: 'juicing' });
-  if (grade === undefined) options.push({ action: 'dump' });
   return options;
 }
 
@@ -224,11 +223,11 @@ function describeRecovery(e) {
 
 /**
  * Recommend the allowed option with the highest expected recovery.
- * @param {{product: Product, qty: number, grade?: Grade, store?: Partial<Store>}} args
+ * @param {{product: Product, qty: number, grade?: Grade, expired?: boolean, store?: Partial<Store>}} args
  * @returns {Estimate & {alternatives: Estimate[], reason: string}}
  */
-export function recommendDisposition({ product, qty, grade, store }) {
-  const alternatives = allowedOptions({ product, qty, grade, store }).map((option) =>
+export function recommendDisposition({ product, qty, grade, expired = false, store }) {
+  const alternatives = allowedOptions({ product, qty, grade, expired, store }).map((option) =>
     estimateOption({ product, qty, option, grade, store }),
   );
   const best = [...alternatives].sort(
@@ -237,7 +236,9 @@ export function recommendDisposition({ product, qty, grade, store }) {
   const reason =
     grade === 'C'
       ? `Grade C must be dumped (food safety): ${formatCents(best.shrinkCents)} shrink at cost`
-      : `Recommend ${describeRecovery(best)}`;
+      : expired
+        ? `Past its shelf life, must be dumped: ${formatCents(best.shrinkCents)} shrink at cost`
+        : `Recommend ${describeRecovery(best)}`;
   return { ...best, alternatives, reason };
 }
 
@@ -247,7 +248,7 @@ export function recommendDisposition({ product, qty, grade, store }) {
  */
 function buildEntry({ id, reportId, batchId, product, zoneId, reason, qty, option, grade, decidedBy, decidedAt, store }) {
   if (!decidedBy) throw new TypeError('A disposition needs decidedBy (the lead who confirmed it)');
-  const allowed = allowedOptions({ product, qty, grade, store }).map(optionKey);
+  const allowed = allowedOptions({ product, qty, grade, expired: reason === 'expired', store }).map(optionKey);
   if (!allowed.includes(optionKey(option))) {
     throw new RangeError(`${optionLabel(option)} is not allowed here (allowed: ${allowed.join(', ')})`);
   }
@@ -308,6 +309,9 @@ export function decideStock({ id, batchId = null, product, zoneId, qty, option, 
   if (!['near_expiry', 'slow_seller', 'expired'].includes(reason)) throw new RangeError(`Unknown stock reason: ${reason}`);
   if (option.action === 'dump' && reason !== 'expired') {
     throw new RangeError('Only stock past its shelf life is dumped without a damage grade');
+  }
+  if (reason === 'expired' && option.action !== 'dump') {
+    throw new RangeError('Stock past its shelf life can only be dumped');
   }
   return buildEntry({
     id,

@@ -54,9 +54,7 @@ export function reportDecisions(state, report) {
 export function batchDecisions(state, item) {
   const product = state.products.find((p) => p.id === item.productId);
   if (!product) return [];
-  const keys = allowedOptions({ product, qty: item.qty, store: state.store })
-    .map(optionKey)
-    .filter((k) => k !== 'dump' || item.reason === 'expired');
+  const keys = allowedOptions({ product, qty: item.qty, expired: item.reason === 'expired', store: state.store }).map(optionKey);
   const rec = optionKey(item.option);
   if (!keys.includes(rec)) keys.unshift(rec);
   keys.sort((a, b) => (a === rec ? -1 : b === rec ? 1 : 0));

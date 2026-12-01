@@ -116,10 +116,14 @@ test('grade C can only be dumped', () => {
   assert.equal(rec.reason, 'Grade C must be dumped (food safety): $6.00 shrink at cost');
 });
 
-test('grade A and B stock is never dumped; ungraded stock may be', () => {
+test('grade A and B stock is never dumped; ungraded stock is dumped only when expired', () => {
   assert.deepEqual(keys(allowedOptions({ product: orange, qty: 5, grade: 'A' })), ['markdown30', 'markdown50', 'value_bag', 'juicing']);
   assert.deepEqual(keys(allowedOptions({ product: spinach, qty: 5, grade: 'B' })), ['markdown30', 'markdown50']);
-  assert.deepEqual(keys(allowedOptions({ product: spinach, qty: 5 })), ['markdown30', 'markdown50', 'dump']);
+  assert.deepEqual(keys(allowedOptions({ product: spinach, qty: 5 })), ['markdown30', 'markdown50']);
+  assert.deepEqual(keys(allowedOptions({ product: orange, qty: 5, expired: true })), ['dump']);
+  const rec = recommendDisposition({ product: orange, qty: 5, expired: true });
+  assert.equal(rec.key, 'dump');
+  assert.equal(rec.reason, 'Past its shelf life, must be dumped: $9.00 shrink at cost');
   for (const grade of /** @type {const} */ (['A', 'B'])) {
     for (const product of [orange, potato, spinach, avocado, strawberry]) {
       const rec = recommendDisposition({ product, qty: 6, grade });
@@ -238,6 +242,10 @@ test('decideStock: date-driven markdowns; only expired stock is dumped without a
   const expired = decideStock({ id: 'L-5', product: spinach, qty: 3, option: { action: 'dump' }, reason: 'expired', decidedBy: 'S01', decidedAt: at });
   assert.equal(expired.shrinkCents, 540);
   assert.throws(() => decideStock({ id: 'x', product: spinach, qty: 3, option: { action: 'dump' }, reason: 'near_expiry', decidedBy: 'S01', decidedAt: at }), /past its shelf life/);
+  // Expired stock is never sold, not even marked down or bagged.
+  for (const option of [{ action: 'markdown', discountPct: 50 }, { action: 'markdown', discountPct: 30 }, { action: 'value_bag' }]) {
+    assert.throws(() => decideStock({ id: 'x', product: potato, qty: 3, option: /** @type {any} */ (option), reason: 'expired', decidedBy: 'S01', decidedAt: at }), /can only be dumped/);
+  }
   assert.throws(() => decideStock({ id: 'x', product: spinach, qty: 3, option: { action: 'dump' }, reason: /** @type {any} */ ('damaged_A'), decidedBy: 'S01', decidedAt: at }), RangeError);
 });
 
