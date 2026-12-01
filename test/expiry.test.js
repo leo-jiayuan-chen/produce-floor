@@ -134,6 +134,32 @@ test('slow seller is checked first-in-first-out: the oldest stock is marked down
   assert.equal(list[0].text, '30 Butter Lettuce: Slow seller: 4.2 days of stock at 12/day, newest batch has 4 days left → markdown 30%');
 });
 
+test('slow seller: exactly enough days is not slow, even when the quantities add up with float error', () => {
+  // 1.6 + 3.2 is 4.800000000000001 in floating point; at 1.6 kg a day that is 3 days, with 3 left.
+  const x = P('x', 'Loose Snow Peas', 'kg', 5, 1.6 / 24, false);
+  const list = markdownList({
+    batches: [batch('a', 'x', 1.6, '2026-12-13 06:00'), batch('b', 'x', 3.2, '2026-12-13 07:00')],
+    products: [x],
+    now: NOW,
+    store: alwaysOpen,
+  });
+  assert.deepEqual(list, []);
+});
+
+test('slow seller: a batch marked down for a middle batch does not call that batch the newest', () => {
+  // 10 kg a day. a: 30 kg, 4 days left; b: 25 kg, 5 left; c: today's 10 kg, 10 left.
+  // a + b is 5.5 days of stock with 5 left, so a goes; c is not the problem.
+  const x = P('x', 'Brown Onions', 'kg', 10, 10 / 24, false);
+  const list = markdownList({
+    batches: [batch('a', 'x', 30, '2026-12-09 06:00'), batch('b', 'x', 25, '2026-12-10 06:00'), batch('c', 'x', 10, '2026-12-15 06:00')],
+    products: [x],
+    now: NOW,
+    store: alwaysOpen,
+  });
+  assert.deepEqual(list.map((i) => i.batchId), ['a']);
+  assert.equal(list[0].text, '30 kg Brown Onions: Slow seller: 5.5 days of stock at 10 kg/day, a newer batch has 5 days left → markdown 30%');
+});
+
 test('slow seller: older batches go first until the rest sells in time, and a big new batch can go too', () => {
   // Apples: 14 kg a day, 7-day life. 40 kg from 4 days ago (3 left) sells in
   // 2.9 days; today's 65 kg pushes the shelf to 7.5 days with 7 left. Only the

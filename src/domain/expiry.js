@@ -187,12 +187,16 @@ export function markdownList({ batches, products, now, store }) {
       shelfQty += batch.qty;
       // A line that does not sell at all (no trading hours) has no sell-through to check.
       if (!(perDay > 0)) continue;
-      while (regular.length > 0 && shelfQty / perDay > remaining) {
+      // The small margin keeps float error in summed quantities (1.6 + 3.2) from tipping an exact fit over.
+      while (regular.length > 0 && shelfQty / perDay > remaining + 1e-9) {
         const oldest = /** @type {{batch: Batch, onShelf: number, remaining: number}} */ (regular.shift());
         const daysToSell = shownDays(shelfQty / perDay, remaining);
         shelfQty -= oldest.batch.qty;
         const option = /** @type {Option} */ ({ action: 'markdown', discountPct: 30 });
-        const left = oldest.batch === batch ? `${days(remaining)} left` : `newest batch has ${days(remaining)} left`;
+        const left =
+          oldest.batch === batch
+            ? `${days(remaining)} left`
+            : `${batch === list[list.length - 1] ? 'newest batch' : 'a newer batch'} has ${days(remaining)} left`;
         const text =
           `Slow seller: ${formatNumber(daysToSell)} days of stock at ${formatRate(perDay, product.unit, 'day')}, ` +
           `${left} → ${optionLabel(option)}`;
