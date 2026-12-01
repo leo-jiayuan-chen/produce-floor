@@ -30,9 +30,19 @@ modules:
           required: true
           description: |
             "The message that the user has requested be logged to Forge logs"
+  trigger:
+    - key: pd-installed
+      function: onInstalled
+      events:
+        - avi:forge:installed:app
   function:
     - key: messageLogger
       handler: index.messageLogger
+    - key: onInstalled
+      handler: index.onInstalled
+permissions:
+  scopes:
+    - storage:app
 app:
   runtime:
     name: nodejs24.x

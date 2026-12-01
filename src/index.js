@@ -1,3 +1,4 @@
 // Forge entry point. Handlers live in src/forge; the domain layer in
 // src/domain stays free of @forge imports so it can be tested on plain Node.
 export { messageLogger } from './forge/hello.js';
+export { onInstalled } from './forge/lifecycle.js';
