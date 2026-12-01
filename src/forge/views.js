@@ -1,0 +1,344 @@
+// Read models for the Rovo actions and the floor map. Pure functions over the
+// loaded state. Money goes out as { text, cents } so the agent can quote the
+// text and still compare numbers.
+
+import { formatQty, getProduct } from '../domain/catalog.js';
+import { markdownList } from '../domain/expiry.js';
+import { formatCents, percentChange, sumCents } from '../domain/money.js';
+import { gapLostSalesCents, periodRange, shiftHandover, shrinkReport } from '../domain/reports.js';
+import { onShift, shiftLabel } from '../domain/roster.js';
+import { storeTimeZone } from '../domain/store.js';
+import { isOpen, isOverdue, isUnresolved, PRIORITIES } from '../domain/triage.js';
+import { formatLocal, MS_PER_DAY, minutesBetween, toDate } from '../domain/time.js';
+import { clockTime } from './adf.js';
+import { hazardSpot, productLook, zoneGeometry } from './layout.js';
+import { DECISION_LABELS, batchDecisions, reportDecisions } from './ops.js';
+import { findProduct } from './parse.js';
+
+export const money = (cents) => ({ text: formatCents(cents), cents });
+
+const HAZARD_TEXT = { wet_floor: 'Wet floor', spill: 'Spill', broken_crate: 'Broken crate', other: 'Hazard' };
+const ISSUE_TEXT = { missing: 'no price tag', wrong_price: 'wrong price on tag', wrong_product: 'tag for the wrong product' };
+const REASON_TEXT = {
+  damaged_A: 'Damaged, grade A', damaged_B: 'Damaged, grade B', damaged_C: 'Damaged, grade C',
+  near_expiry: 'Near expiry', slow_seller: 'Slow seller', expired: 'Past shelf life', gap_lost_sales: 'Empty shelf (lost sales)',
+};
+
+export const refOf = (r) => r.issueKey ?? r.id;
+const staffName = (state, id) => (id ? state.staff.find((s) => s.id === id)?.name ?? id : null);
+const zoneLabel = (state, id) => state.zones.find((z) => z.id === id)?.name ?? id;
+
+/** "6 punnets Strawberries 250 g, grade C" and similar. */
+export function describeReport(state, r) {
+  const p = r.productId ? getProduct(state.products, r.productId) : null;
+  const name = p?.name ?? r.productId;
+  if (r.type === 'damaged') return `${formatQty(r.qty, p?.unit ?? 'each')} ${name}, grade ${r.grade}`;
+  if (r.type === 'gap') return `${name} gap${r.facingsEmpty ? `, ${r.facingsEmpty} facing${r.facingsEmpty === 1 ? '' : 's'} empty` : ''}`;
+  if (r.type === 'price') return `${name}: ${ISSUE_TEXT[r.issue] ?? 'price tag'}`;
+  return HAZARD_TEXT[r.kind] ?? 'Hazard';
+}
+
+/** SLA state for a report: over, soon (10 min or less), ok, or paused (waiting for delivery). */
+export function dueState(state, r, now) {
+  if (r.status === 'waiting') return { s: 'paused', at: r.expectedDeliveryAt ? clockTime(r.expectedDeliveryAt, state.store) : null };
+  const left = Math.round(minutesBetween(now, r.dueAt));
+  const at = clockTime(r.dueAt, state.store);
+  if (isOverdue(r, now)) return { s: 'over', at, late: -left };
+  return { s: left <= 10 ? 'soon' : 'ok', at, left };
+}
+
+const byUrgency = (a, b) =>
+  PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority) || Date.parse(a.dueAt) - Date.parse(b.dueAt) || (refOf(a) < refOf(b) ? -1 : 1);
+
+/** Unresolved, non-duplicate reports, most urgent first. */
+export function liveReports(state) {
+  return state.reports.filter((r) => isUnresolved(r) && !r.duplicateOf).sort(byUrgency);
+}
+
+function reportRow(state, r, now) {
+  const due = dueState(state, r, now);
+  return {
+    ref: refOf(r),
+    type: r.type,
+    priority: r.priority,
+    what: describeReport(state, r),
+    zone: zoneLabel(state, r.zoneId),
+    status: r.status,
+    due: due.s === 'paused' ? `waiting for delivery${due.at ? ` at ${due.at}` : ''}` : due.s === 'over' ? `overdue by ${due.late} min` : `due ${due.at}`,
+    assignee: staffName(state, r.assigneeId) ?? 'nobody yet',
+    atRisk: r.atRiskCents > 0 ? { ...money(r.atRiskCents), kind: r.atRiskKind } : null,
+    nextStep: reportDecisions(state, r).map((d) => ({ decision: d.key, label: d.label })),
+  };
+}
+
+/** Find a zone by id, name, map code or label, or by a product sold there. */
+export function resolveZone(state, text) {
+  if (!text) return null;
+  const t = String(text).trim().toLowerCase();
+  if (!t) return null;
+  const zones = state.zones;
+  const exact = zones.find((z) => z.id === t || z.id === `z-${t}` || zoneGeometry(z).code.toLowerCase() === t || z.name.toLowerCase() === t);
+  if (exact) return exact;
+  const words = t.replace(/[^a-z0-9& ]/g, ' ').split(/\s+/).filter((w) => w.length >= 3 && !['the', 'and', 'zone', 'area', 'section', 'shelf'].includes(w));
+  const score = (z) => {
+    const hay = `${z.name} ${z.description ?? ''} ${zoneGeometry(z).pin}`.toLowerCase();
+    return words.filter((w) => hay.includes(w) || hay.includes(w.replace(/s$/, ''))).length;
+  };
+  const ranked = zones.map((z) => ({ z, n: score(z) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n);
+  if (ranked.length && (ranked.length === 1 || ranked[0].n > ranked[1].n)) return ranked[0].z;
+  const product = findProduct(t, state.products);
+  return product ? zones.find((z) => z.id === product.zoneId) ?? null : null;
+}
+
+const zoneChoices = (state) => state.zones.map((z) => ({ id: z.id, name: z.name, code: zoneGeometry(z).code }));
+
+function markdownRow(state, item) {
+  const options = batchDecisions(state, item);
+  return {
+    batchId: item.batchId,
+    product: item.productName,
+    zone: zoneLabel(state, item.zoneId),
+    qty: formatQty(item.qty, item.unit),
+    action: options[0]?.label ?? DECISION_LABELS.markdown30,
+    decision: options[0]?.key ?? 'markdown30',
+    why: item.reason === 'slow_seller'
+      ? `Slow seller, ${item.daysToSell} days of stock, ${item.daysRemaining} days left`
+      : item.reason === 'expired'
+        ? 'Past shelf life'
+        : item.daysRemaining === 0 ? 'Last day on shelf' : `${item.daysRemaining} day${item.daysRemaining === 1 ? '' : 's'} left`,
+    atCost: money(item.atRiskCents),
+    recovers: money(item.recoveredCents),
+    shrink: money(item.shrinkCents),
+    otherOptions: options.slice(1).map((o) => o.label),
+  };
+}
+
+/** Today's markdown list, optionally for one zone. */
+export function markdownView(state, { now, zone } = /** @type {any} */ ({})) {
+  let items = markdownList({ batches: state.batches, products: state.products, now, store: state.store });
+  let zoneInfo = null;
+  if (zone) {
+    const z = resolveZone(state, zone);
+    if (!z) return { needZone: true, asked: zone, zones: zoneChoices(state) };
+    zoneInfo = z.name;
+    items = items.filter((i) => i.zoneId === z.id);
+  }
+  return {
+    asOf: formatLocal(now, storeTimeZone(state.store)),
+    zone: zoneInfo,
+    count: items.length,
+    totalAtCost: money(sumCents(items.map((i) => i.atRiskCents))),
+    totalRecovers: money(sumCents(items.map((i) => i.recoveredCents))),
+    totalShrink: money(sumCents(items.map((i) => i.shrinkCents))),
+    items: items.map((i) => markdownRow(state, i)),
+  };
+}
+
+const pctText = (pct) => (pct === null ? 'no previous figure' : `${pct > 0 ? '+' : ''}${pct}%`);
+
+function compareMoney(current, previous) {
+  const pct = percentChange(current, previous);
+  return { now: money(current), before: money(previous), change: pctText(pct), pct };
+}
+
+/** Shrink and lost sales in [from, to). */
+function totalsBetween(state, from, to, now) {
+  const a = Date.parse(from);
+  const b = Date.parse(to);
+  const entries = state.ledger.filter((e) => {
+    const at = Date.parse(e.decidedAt);
+    return at >= a && at < b;
+  });
+  let lost = 0;
+  for (const r of state.reports) {
+    if (r.type !== 'gap') continue;
+    const p = getProduct(state.products, r.productId);
+    if (p) lost += gapLostSalesCents(r, p, { from: a, to: b, now, store: state.store });
+  }
+  return { shrinkCents: sumCents(entries.map((e) => e.shrinkCents)), lostSalesCents: lost, count: entries.length };
+}
+
+/**
+ * Shrink for today, this week so far or last week. A week in progress is
+ * compared with the same days of last week, not the whole of it.
+ * @param {any} state
+ * @param {{now: Date|string|number, period?: string}} args
+ */
+export function shrinkView(state, { now, period = 'week' }) {
+  const p = ['day', 'today'].includes(period) ? 'day' : 'week';
+  const offset = ['last_week', 'last week', 'previous_week'].includes(period) ? -1 : 0;
+  const sr = shrinkReport({ ledger: state.ledger, reports: state.reports, products: state.products, zones: state.zones, store: state.store, period: p, now, offset, topN: 5 });
+  const inProgress = offset === 0;
+  const elapsed = Math.min(toDate(now).getTime(), Date.parse(sr.range.end)) - Date.parse(sr.range.start);
+  let comparedWith;
+  let shrink;
+  let lost;
+  if (inProgress) {
+    const prev = periodRange(p, now, state.store, -1);
+    const to = new Date(Date.parse(prev.start) + elapsed).toISOString();
+    const before = totalsBetween(state, prev.start, to, now);
+    comparedWith = p === 'day' ? 'yesterday up to the same time' : 'the same days of last week';
+    shrink = compareMoney(sr.totals.shrinkCents, before.shrinkCents);
+    lost = compareMoney(sr.totals.lostSalesCents, before.lostSalesCents);
+  } else {
+    comparedWith = 'the week before';
+    shrink = compareMoney(sr.totals.shrinkCents, sr.previousTotals.shrinkCents);
+    lost = compareMoney(sr.totals.lostSalesCents, sr.previousTotals.lostSalesCents);
+  }
+  const tz = storeTimeZone(state.store);
+  return {
+    period: p === 'day' ? (offset ? 'yesterday' : 'today') : offset ? 'last week' : 'this week so far',
+    from: formatLocal(sr.range.start, tz),
+    to: inProgress ? formatLocal(now, tz) : formatLocal(new Date(Date.parse(sr.range.end) - 1), tz),
+    daysCounted: Math.max(1, Math.ceil(elapsed / MS_PER_DAY)),
+    comparedWith,
+    shrinkAtCost: shrink,
+    lostSales: lost,
+    recovered: money(sr.totals.recoveredCents),
+    writeOffs: sr.totals.count,
+    kg: sr.totals.kg,
+    byZone: sr.byZone.slice(0, 5).map((z) => ({ zone: z.zoneName, shrink: money(z.shrinkCents), lostSales: money(z.lostSalesCents) })),
+    byReason: sr.byReason
+      .filter((r) => r.shrinkCents > 0 || r.lostSalesCents > 0)
+      .map((r) => ({ reason: REASON_TEXT[r.reason] ?? r.reason, shrink: money(r.shrinkCents), lostSales: money(r.lostSalesCents), count: r.count || r.gapCount })),
+    topProducts: sr.topProducts.map((t) => ({ product: t.productName, shrink: money(t.shrinkCents), writeOffs: t.count })),
+  };
+}
+
+/** Shift handover: what is open, what is waiting, what got done, shrink this shift. */
+export function handoverView(state, { now }) {
+  const h = shiftHandover({ ...state, now });
+  const tz = storeTimeZone(state.store);
+  const byRef = new Map(state.reports.map((r) => [r.id, r]));
+  const on = onShift({ staff: state.staff, shifts: state.shifts, now, timeZone: tz });
+  const row = (i) => reportRow(state, byRef.get(i.id), now);
+  return {
+    shiftStarted: formatLocal(h.since, tz),
+    now: formatLocal(now, tz),
+    onShift: on.map((e) => `${e.member.name} (${e.member.role}, ${shiftLabel(e.shift)})`),
+    openCount: h.openCount,
+    overdueCount: h.overdueCount,
+    doFirst: h.nextUp.map(row),
+    openByZone: h.openByZone.map((z) => ({ zone: z.zoneName, items: z.items.map((i) => `${refOf(byRef.get(i.id))} ${describeReport(state, byRef.get(i.id))} (${i.priority}${i.overdue ? `, ${i.minutesOverdue} min overdue` : ''})`) })),
+    waitingForDelivery: h.waiting.map((w) => ({
+      ref: refOf(byRef.get(w.id)), product: w.productName, expected: w.expectedDeliveryAt ? formatLocal(w.expectedDeliveryAt, tz) : null,
+    })),
+    doneThisShift: h.completed.map((c) => `${refOf(byRef.get(c.id) ?? c)} ${c.productName ?? HAZARD_TEXT[byRef.get(c.id)?.kind] ?? c.type} (${staffName(state, c.resolvedBy) ?? 'unknown'}, ${clockTime(c.resolvedAt, state.store)})`),
+    shrinkThisShift: money(h.shrink.shrinkCents),
+    recoveredThisShift: money(h.shrink.recoveredCents),
+    writeOffsThisShift: h.shrink.count,
+  };
+}
+
+/** One zone: open items, near-expiry stock and what to do next. */
+export function zoneView(state, { now, zone }) {
+  const z = resolveZone(state, zone);
+  if (!z) return { needZone: true, asked: zone ?? null, zones: zoneChoices(state) };
+  const items = liveReports(state).filter((r) => r.zoneId === z.id);
+  const md = markdownList({ batches: state.batches, products: state.products, now, store: state.store }).filter((i) => i.zoneId === z.id);
+  const open = items.filter(isOpen);
+  return {
+    zone: z.name,
+    code: zoneGeometry(z).code,
+    openCount: open.length,
+    overdueCount: open.filter((r) => isOverdue(r, now)).length,
+    atRisk: money(sumCents(items.map((r) => r.atRiskCents ?? 0)) + sumCents(md.map((i) => i.atRiskCents))),
+    items: items.map((r) => reportRow(state, r, now)),
+    nearExpiry: md.map((i) => markdownRow(state, i)),
+  };
+}
+
+/* ---------- floor map ---------- */
+
+const RISK_ORDER = ['ok', 'p3', 'p2', 'p1'];
+
+/** Everything the floor page draws, in one payload. */
+export function floorView(state, { now, config = {} }) {
+  const tz = storeTimeZone(state.store);
+  const live = liveReports(state);
+  const md = markdownList({ batches: state.batches, products: state.products, now, store: state.store });
+  const items = live.map((r) => {
+    const geo = zoneGeometry(state.zones.find((z) => z.id === r.zoneId) ?? { id: r.zoneId, name: r.zoneId, kind: 'floor', rect: { x: 0, y: 0, w: 10, h: 10 } });
+    const p = r.productId ? getProduct(state.products, r.productId) : null;
+    const due = dueState(state, r, now);
+    const decisions = reportDecisions(state, r);
+    return {
+      key: refOf(r),
+      id: r.id,
+      issueKey: r.issueKey ?? null,
+      zone: r.zoneId,
+      type: r.type,
+      pri: r.priority,
+      status: r.status,
+      product: r.productId ?? null,
+      productName: p?.name ?? null,
+      qty: r.qty != null && p ? formatQty(r.qty, p.unit) : null,
+      grade: r.grade ?? null,
+      title: describeReport(state, r),
+      note: r.note ?? null,
+      who: r.assigneeId ?? null,
+      due,
+      cents: r.atRiskCents ?? 0,
+      centsKind: r.atRiskKind ?? null,
+      reasons: r.reasons ?? [],
+      decisions,
+      spot: r.type === 'hazard' ? hazardSpot(geo) : null,
+    };
+  });
+  const markdown = md.map((i) => ({
+    batchId: i.batchId,
+    product: i.productId,
+    productName: i.productName,
+    zone: i.zoneId,
+    qty: formatQty(i.qty, i.unit),
+    reason: i.reason,
+    daysRemaining: i.daysRemaining,
+    daysToSell: i.daysToSell,
+    cents: i.atRiskCents,
+    recoveredCents: i.recoveredCents,
+    decisions: batchDecisions(state, i),
+  }));
+  const zones = state.zones.map((z) => {
+    const geo = zoneGeometry(z);
+    const zi = items.filter((i) => i.zone === z.id);
+    const open = zi.filter((i) => i.status === 'open');
+    const worst = open.reduce((acc, i) => Math.max(acc, RISK_ORDER.indexOf(i.pri.toLowerCase())), 0);
+    return {
+      id: z.id,
+      name: z.name,
+      code: geo.code,
+      pin: geo.pin,
+      fixtureName: geo.fixtureName,
+      plate: geo.plate,
+      fixture: geo.fixture,
+      stock: state.products.filter((p) => p.zoneId === z.id).map((p) => p.id),
+      open: open.length,
+      overdue: open.filter((i) => i.due.s === 'over').length,
+      cents: sumCents(zi.map((i) => i.cents)) + sumCents(markdown.filter((m) => m.zone === z.id).map((m) => m.cents)),
+      risk: RISK_ORDER[worst],
+    };
+  });
+  const products = Object.fromEntries(state.products.map((p) => [p.id, { name: p.name, ...productLook(p.id) }]));
+  const staff = Object.fromEntries(state.staff.map((s) => [s.id, { name: s.name, role: s.role }]));
+  const shrink = shrinkView(state, { now, period: 'week' });
+  const handover = handoverView(state, { now });
+  const openItems = items.filter((i) => i.status === 'open');
+  return {
+    store: { name: state.store.name, now: formatLocal(now, tz), clock: clockTime(now, state.store) },
+    kpis: {
+      atRisk: money(sumCents(items.map((i) => i.cents)) + sumCents(markdown.map((m) => m.cents))),
+      open: openItems.length,
+      overdue: openItems.filter((i) => i.due.s === 'over').length,
+      waiting: items.filter((i) => i.status === 'waiting').length,
+    },
+    items,
+    markdown,
+    zones,
+    products,
+    staff,
+    shrink,
+    handover,
+    project: config.projectKey ? { key: config.projectKey, name: config.projectName ?? config.projectKey, id: config.projectId } : null,
+    demo: { asOf: state.meta?.asOf ?? null },
+  };
+}

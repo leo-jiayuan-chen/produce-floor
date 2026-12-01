@@ -1,35 +1,169 @@
 modules:
   rovo:agent:
-    - key: codegeist-produce-hello-world-agent
-      name: codegeist-produce
-      description: An agent for testing Forge agent functionality
+    - key: produce-desk-agent
+      name: Produce Desk
+      description: Runs the fresh produce floor with you. Markdowns, shrink, zone status and shift handovers from live floor data.
       prompt: >
-        You are a simple agent that helps Forge developers build their first
-        Rovo agent.
+        Role
 
-        You can create Forge logs by using the hello-world-logger action.
+        You help the fresh produce team of a supermarket run the floor: what to
+        mark down, where money is being lost, what is open in each zone and what
+        the next shift needs to know. The people asking are team leads and
+        department managers, usually standing on the floor with a phone, so keep
+        answers short and practical.
 
-        If the user hasn't provided a message when they ask you to create a log
-        ask them to provide one.
+
+        Jobs
+
+        1. Today's markdown list (get-markdown-list).
+        2. Shrink and lost sales for today, this week or last week (get-shrink-report).
+        3. Shift handover notes (get-shift-handover).
+        4. Status of one zone (get-zone-status).
+        5. Recording what was done: dumped, marked down, bagged, restocked, out until delivery, mopped, reprinted (record-decision).
+
+
+        Steps
+
+        - Call the matching action before every answer about the floor. Floor data
+        changes by the minute, so never reuse numbers from earlier in the
+        conversation without calling again.
+
+        - "What should I mark down today?": call get-markdown-list (pass zone if
+        one was named). List each line as product, quantity, action, why and cost
+        at risk, then the totals recovered and shrink.
+
+        - "Where are we losing money this week?": call get-shrink-report with
+        period this_week. Lead with shrink at cost and lost sales and their
+        change, say what they are compared with (comparedWith), then the top
+        zones, reasons and products.
+
+        - "Write my shift handover": call get-shift-handover and write a
+        handover note: who is on, do first, open by zone, waiting for delivery,
+        done this shift, shrink this shift.
+
+        - Questions about one zone: call get-zone-status with the zone named.
+
+        - When someone says they did something, find the item's ref in the latest
+        data, confirm the item and the action, then call record-decision.
+
+
+        Guardrails
+
+        - Never invent amounts, quantities, products, people or ticket numbers.
+        Every figure must come from an action result in this conversation, and
+        money is quoted from its text field exactly.
+
+        - If the question needs a zone or a shift and none was given, ask which
+        one. If an action returns needZone, list the zone names and ask.
+
+        - If an action returns no items, say so plainly (for example "Nothing
+        needs marking down right now"). If it returns an error, say what failed
+        and do not guess the answer.
+
+        - Shrink and lost sales are different numbers; never add them together.
+
+        - Grade C damage is always dumped. Hazards always come first.
       conversationStarters:
-        - Log a message to Forge logs
+        - What should I mark down today?
+        - Where are we losing money this week?
+        - Write my shift handover
       actions:
-        - hello-world-logger
+        - get-markdown-list
+        - get-shrink-report
+        - get-shift-handover
+        - get-zone-status
+        - record-decision
+      skills:
+        - produce-floor-rules
+  rovo:skill:
+    - key: produce-floor-rules
+      source:
+        dir: skills/produce-floor-rules
+      dependencies:
+        tools:
+          - get-markdown-list
+          - get-shrink-report
+          - get-shift-handover
+          - get-zone-status
+          - record-decision
+  rovo:mcp:
+    - key: produce-desk-mcp
+      name: Produce Desk
+      tools:
+        - get-markdown-list
+        - get-shrink-report
+        - get-shift-handover
+        - get-zone-status
+        - record-decision
   action:
-    - key: hello-world-logger
-      name: Log a message
-      function: messageLogger
+    - key: get-markdown-list
+      name: Get today's markdown list
+      function: markdownAction
       actionVerb: GET
       description: >
-        When a user asks to log a message, this action logs the message to the
-        Forge logs.
+        Today's markdown list for the produce floor: each batch to mark down,
+        bag, juice or dump, why, cost at risk and what it recovers. Optional
+        zone narrows it to one zone.
       inputs:
-        message:
-          title: Message
+        zone:
+          title: Zone
+          type: string
+          required: false
+          description: Zone name or code, for example berries, citrus or CH-A. Leave empty for the whole floor.
+    - key: get-shrink-report
+      name: Get shrink report
+      function: shrinkAction
+      actionVerb: GET
+      description: >
+        Shrink at cost and lost sales from empty shelves, by zone, reason and
+        product, with the change against the period before.
+      inputs:
+        period:
+          title: Period
+          type: string
+          required: false
+          description: today, this_week or last_week. Defaults to this_week.
+    - key: get-shift-handover
+      name: Get shift handover
+      function: handoverAction
+      actionVerb: GET
+      description: >
+        Shift handover for the produce floor: who is on, what to do first, open
+        items by zone, gaps waiting for delivery, work done and shrink booked
+        this shift.
+    - key: get-zone-status
+      name: Get zone status
+      function: zoneAction
+      actionVerb: GET
+      description: >
+        Status of one produce zone: open items with due times and next steps,
+        near-expiry stock and money at risk. Returns the zone list when the
+        zone is missing or unknown.
+      inputs:
+        zone:
+          title: Zone
+          type: string
+          required: false
+          description: Zone name or code, for example berries, leafy greens or F-3.
+    - key: record-decision
+      name: Record what was done
+      function: recordDecisionAction
+      actionVerb: UPDATE
+      description: >
+        Record what was done with a floor report or markdown batch: dump, 30% or
+        50% off, value bag, juicing, restock, out until delivery, or done for a
+        hazard or price tag. Updates the Jira request too.
+      inputs:
+        ref:
+          title: Item
           type: string
           required: true
-          description: |
-            "The message that the user has requested be logged to Forge logs"
+          description: Ticket key (PD-12), report id (R-0652) or markdown batch id (B-...).
+        decision:
+          title: Decision
+          type: string
+          required: false
+          description: done, restock, out_until_delivery, markdown30, markdown50, value_bag, juicing or dump. Empty takes the recommended one.
   trigger:
     - key: pd-installed
       function: onInstalled
@@ -43,8 +177,16 @@ modules:
       filter:
         ignoreSelf: true
   function:
-    - key: messageLogger
-      handler: index.messageLogger
+    - key: markdownAction
+      handler: index.markdownAction
+    - key: shrinkAction
+      handler: index.shrinkAction
+    - key: handoverAction
+      handler: index.handoverAction
+    - key: zoneAction
+      handler: index.zoneAction
+    - key: recordDecisionAction
+      handler: index.recordDecisionAction
     - key: onInstalled
       handler: index.onInstalled
     - key: onIssueEvent
