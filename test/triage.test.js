@@ -388,6 +388,40 @@ test('assignee: nobody on shift leaves it unassigned for the opening shift', () 
   assert.equal(t.priority, 'P1');
 });
 
+test('nobody on shift: the SLA clock starts with the next shift; a hazard keeps its clock', () => {
+  // Tuesday 23:00: the next shift in this roster is Sunday 15:00 (Liam).
+  const t = triage(report({ type: 'price', zoneId: 'z-ground', productId: 'potato', issue: 'missing', now: NIGHT }), ctx(NIGHT));
+  assert.equal(t.assignee, null);
+  assert.equal(t.dueAt, syd('2026-12-20 19:00')); // 15:00 + 240 min
+  assert.ok(t.reasons.includes('Unassigned: nobody on shift; the 240-min clock starts when the next shift starts (Sun 20 Dec 15:00)'));
+  const withMorning = [...shifts, { id: 'wed-S01', staffId: 'S01', weekday: 3, start: '06:00', end: '14:30' }];
+  const gap = triage(report({ type: 'gap', zoneId: 'z-berries', productId: 'strawberry', now: NIGHT }), ctx(NIGHT, { shifts: withMorning }));
+  assert.equal(gap.dueAt, syd('2026-12-16 07:00')); // 06:00 + 60 min (P3)
+  const hazard = triage(report({ type: 'hazard', zoneId: 'z-leafy', kind: 'spill', now: NIGHT }), ctx(NIGHT, { shifts: withMorning }));
+  assert.equal(hazard.dueAt, syd('2026-12-15 23:10'));
+  assert.ok(hazard.reasons.includes('Unassigned: nobody on shift; a hazard keeps its 10-min clock from now'));
+});
+
+test('assignee: someone still on shift at the due time comes before someone about to leave', () => {
+  // 14:25: Josh (early, leaves 14:30) has nothing open, Mia (late) has one.
+  // Without a due time Josh wins on open items; a 14:55 due time goes to Mia.
+  const at = syd('2026-12-15 14:25');
+  const busyMia = [assigned('R-1', 'S03')];
+  assert.equal(assign(at, 'z-leafy', busyMia).assignee?.staffId, 'S04');
+  const r = chooseAssignee({ zoneId: 'z-leafy', zones, staff, shifts, openReports: busyMia, now: at, store, dueAt: syd('2026-12-15 14:55') });
+  assert.equal(r.assignee?.staffId, 'S03');
+  assert.equal(r.reason, 'Assigned to Mia: on shift 14:00–22:00, covers Multideck: Leafy Greens, 1 open item');
+  // Through triage: grade C damage at 14:25 is due 14:55.
+  const t = triage(
+    report({ type: 'damaged', zoneId: 'z-leafy', productId: 'spinach', qty: 2, grade: 'C', now: at }),
+    ctx(at, { openReports: busyMia }),
+  );
+  assert.equal(t.assignee?.staffId, 'S03');
+  // If nobody stays that long, the usual rule applies.
+  const late = chooseAssignee({ zoneId: 'z-leafy', zones, staff, shifts, openReports: busyMia, now: at, store, dueAt: syd('2026-12-15 23:00') });
+  assert.equal(late.assignee?.staffId, 'S04');
+});
+
 test('assignee: the night fill that started Sunday covers 02:00 Monday', () => {
   const r = assign(MONDAY_2AM, 'z-leafy');
   assert.equal(r.tier, 'zone');

@@ -8,7 +8,7 @@ import { fastMover, formatNumber, formatQty, formatRate, getProduct } from './ca
 import { GRADES, recommendDisposition } from './disposition.js';
 import { daysOnShelf, daysRemaining, stockOnHand } from './expiry.js';
 import { formatCents, roundCents } from './money.js';
-import { coveredZoneIds, onShift, shiftLabel } from './roster.js';
+import { coveredZoneIds, nextShiftStart, onShift, shiftEndsAt, shiftLabel } from './roster.js';
 import { getSettings, nextDeliveryAt, storeTimeZone, tradingMinutesBetween } from './store.js';
 import { addMinutes, formatLocal, inWeeklyWindow, minutesBetween, toDate } from './time.js';
 import { getZone, zoneName } from './zones.js';
@@ -190,20 +190,25 @@ const items = (n) => `${n} open item${n === 1 ? '' : 's'}`;
 /**
  * Pick an assignee: on shift and covering the zone, fewest open items, ties by
  * staff id. Otherwise the lead on shift; otherwise whoever is on shift;
- * otherwise nobody (it waits for the opening shift).
- * @param {{zoneId: string, zones: Zone[], staff: StaffMember[], shifts: Shift[], openReports: Report[], now: Date|string|number, store: Partial<Store>, excludeId?: string}} args
+ * otherwise nobody (it waits for the opening shift). With `dueAt`, people who
+ * are still on shift at the due time come before people about to go home.
+ * @param {{zoneId: string, zones: Zone[], staff: StaffMember[], shifts: Shift[], openReports: Report[], now: Date|string|number, store: Partial<Store>, excludeId?: string, dueAt?: Date|string|number}} args
  * @returns {{assignee: {staffId: string, name: string}|null, tier: 'zone'|'lead'|'anyone'|'none', reason: string}}
  */
-export function chooseAssignee({ zoneId, zones, staff, shifts, openReports, now, store, excludeId }) {
-  const active = onShift({ staff, shifts, now, timeZone: storeTimeZone(store) });
+export function chooseAssignee({ zoneId, zones, staff, shifts, openReports, now, store, excludeId, dueAt }) {
+  const tz = storeTimeZone(store);
+  const active = onShift({ staff, shifts, now, timeZone: tz });
   if (active.length === 0) {
     return { assignee: null, tier: 'none', reason: 'Unassigned: nobody on shift, waits for the opening shift' };
   }
   const openCount = (id) => openReports.filter((r) => r.id !== excludeId && isOpen(r) && r.assigneeId === id).length;
-  const pick = (list) =>
-    list
+  const due = dueAt === undefined ? null : toDate(dueAt).getTime();
+  const pick = (list) => {
+    const staying = due === null ? [] : list.filter((e) => shiftEndsAt(e.shift, now, tz).getTime() >= due);
+    return (staying.length > 0 ? staying : list)
       .map((entry) => ({ ...entry, open: openCount(entry.member.id) }))
       .sort((a, b) => a.open - b.open || byString(a.member.id, b.member.id))[0];
+  };
   const zone = zoneName(zones, zoneId);
   const covering = active.filter((e) => coveredZoneIds(e.member, e.shift).includes(zoneId));
   if (covering.length > 0) {
@@ -408,14 +413,30 @@ export function triage(report, ctx) {
     reasons.push(`Related open items for this product in ${zone}: ${dup.related.map((r) => `${r.id} (${r.type})`).join(', ')}`);
   }
 
-  const who = chooseAssignee({ zoneId: report.zoneId, zones, staff, shifts, openReports, now, store, excludeId: report.id });
-  reasons.push(who.reason);
+  const tz = storeTimeZone(store);
+  const who = chooseAssignee({
+    zoneId: report.zoneId, zones, staff, shifts, openReports, now, store, excludeId: report.id, dueAt: addMinutes(now, slaMinutes),
+  });
+  // Nobody on shift: the clock starts when the next shift does. A hazard keeps
+  // its clock from now.
+  let clockStart = now;
+  let whoReason = who.reason;
+  if (who.tier === 'none') {
+    const next = nextShiftStart({ staff, shifts, now, timeZone: tz });
+    if (report.type === 'hazard') {
+      whoReason = `Unassigned: nobody on shift; a hazard keeps its ${slaMinutes}-min clock from now`;
+    } else if (next) {
+      clockStart = next;
+      whoReason = `Unassigned: nobody on shift; the ${slaMinutes}-min clock starts when the next shift starts (${formatLocal(next, tz)})`;
+    }
+  }
+  reasons.push(whoReason);
   reasons.push(...tail);
 
   return {
     priority,
     slaMinutes,
-    dueAt: addMinutes(now, slaMinutes).toISOString(),
+    dueAt: addMinutes(clockStart, slaMinutes).toISOString(),
     assignee: who.assignee,
     duplicateOf: dup.duplicateOf,
     relatedIds: dup.related.map((r) => r.id),

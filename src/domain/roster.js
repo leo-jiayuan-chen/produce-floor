@@ -4,10 +4,13 @@
 
 import {
   addDaysToKey,
+  dayNumber,
   inWeeklyWindowParts,
   localParts,
   localToUtc,
   parseHHMM,
+  toDate,
+  weekdayOfDayNumber,
 } from './time.js';
 
 /**
@@ -95,6 +98,43 @@ export function shiftStartedAt(shift, now, timeZone) {
   const startedYesterday = crossesMidnight(shift) && p.minutes < parseHHMM(shift.end) && p.weekday !== shift.weekday;
   const dateKey = startedYesterday ? addDaysToKey(p.dateKey, -1) : p.dateKey;
   return localToUtc(dateKey, start, timeZone);
+}
+
+/**
+ * End instant of the occurrence of `shift` that is running at `now`.
+ * @param {Shift} shift
+ * @param {Date|string|number} now
+ * @param {string} timeZone
+ */
+export function shiftEndsAt(shift, now, timeZone) {
+  const startKey = localParts(shiftStartedAt(shift, now, timeZone), timeZone).dateKey;
+  const endKey = crossesMidnight(shift) ? addDaysToKey(startKey, 1) : startKey;
+  return localToUtc(endKey, parseHHMM(shift.end), timeZone);
+}
+
+/**
+ * The next moment at or after `now` when a rostered shift starts, or null if
+ * nobody is rostered at all.
+ * @param {{staff?: StaffMember[], shifts: Shift[], now: Date|string|number, timeZone: string}} args
+ * @returns {Date|null}
+ */
+export function nextShiftStart({ staff, shifts, now, timeZone }) {
+  const at = toDate(now).getTime();
+  const known = staff ? new Set(staff.map((s) => s.id)) : null;
+  const rostered = shifts.filter((s) => !known || known.has(s.staffId));
+  const today = localParts(now, timeZone).dateKey;
+  for (let d = 0; d <= 7; d++) {
+    const key = addDaysToKey(today, d);
+    const weekday = weekdayOfDayNumber(dayNumber(key));
+    let best = Infinity;
+    for (const shift of rostered) {
+      if (shift.weekday !== weekday) continue;
+      const t = localToUtc(key, parseHHMM(shift.start), timeZone).getTime();
+      if (t >= at && t < best) best = t;
+    }
+    if (best < Infinity) return new Date(best);
+  }
+  return null;
 }
 
 /**

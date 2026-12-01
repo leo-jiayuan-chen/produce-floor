@@ -4,7 +4,9 @@ import {
   coveredZoneIds,
   crossesMidnight,
   isShiftActive,
+  nextShiftStart,
   onShift,
+  shiftEndsAt,
   shiftLabel,
   shiftStartedAt,
   validateRoster,
@@ -28,6 +30,24 @@ const shifts = [
   { id: 'night-S08', staffId: 'S08', weekday: 0, start: '22:00', end: '04:00', zoneIds: ['z-leafy', 'z-ground'] },
 ];
 const ids = (list) => list.map((e) => e.member.id);
+
+test('shiftEndsAt: the end of the running occurrence, next day for a night shift', () => {
+  assert.equal(shiftEndsAt(shifts[0], syd('2026-12-15 10:00'), TZ).toISOString(), syd('2026-12-15 14:30'));
+  // Sunday night fill: running at 23:00 Sunday and at 02:00 Monday, ends 04:00 Monday.
+  assert.equal(shiftEndsAt(shifts[3], syd('2026-12-20 23:00'), TZ).toISOString(), syd('2026-12-21 04:00'));
+  assert.equal(shiftEndsAt(shifts[3], syd('2026-12-21 02:00'), TZ).toISOString(), syd('2026-12-21 04:00'));
+});
+
+test('nextShiftStart: the first shift starting at or after now', () => {
+  const next = (now) => nextShiftStart({ staff, shifts, now, timeZone: TZ })?.toISOString();
+  assert.equal(next(syd('2026-12-15 05:00')), syd('2026-12-15 06:00'));
+  assert.equal(next(syd('2026-12-15 06:00')), syd('2026-12-15 06:00'));
+  assert.equal(next(syd('2026-12-15 10:00')), syd('2026-12-15 14:00'));
+  assert.equal(next(syd('2026-12-15 23:00')), syd('2026-12-20 22:00')); // Sunday night fill
+  assert.equal(nextShiftStart({ staff, shifts: [], now: syd('2026-12-15 23:00'), timeZone: TZ }), null);
+  // Shifts for people not on the staff list do not count.
+  assert.equal(nextShiftStart({ staff: [], shifts, now: syd('2026-12-15 23:00'), timeZone: TZ }), null);
+});
 
 test('shiftLabel and crossesMidnight', () => {
   assert.equal(shiftLabel(shifts[2]), '14:00–22:00');
