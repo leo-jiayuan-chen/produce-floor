@@ -64,10 +64,45 @@ test('value bags: about 1 kg per bag, highest tier that is still a real discount
 });
 
 test('juicing bags only for juicing fruit, 2 kg per bag', () => {
-  assert.deepEqual(juicingPlan(orange, 5), { bags: 3, bagPriceCents: 299 });
+  assert.deepEqual(juicingPlan(orange, 5), { bags: 2, bagPriceCents: 299 });
   assert.equal(juicingPlan(orange, 0.9), null);
   assert.equal(juicingPlan(potato, 5), null);
   assert.deepEqual(juicingPlan(orange, 4, { settings: { juicing: { bagPriceCents: 399 } } }), { bags: 2, bagPriceCents: 399 });
+});
+
+test('bags are whole: part of a bag is not a bag', () => {
+  const apple = P('apple', 'kg', 250, 450);
+  assert.equal(valueBagPlan(apple, 0.5), null); // half a kilo does not fill a 1 kg bag
+  assert.deepEqual(valueBagPlan(apple, 1.5), { bagQty: 1, bags: 1, bagPriceCents: 299 });
+  assert.deepEqual(valueBagPlan(avocado, 9), { bagQty: 5, bags: 1, bagPriceCents: 299 });
+  assert.equal(juicingPlan(orange, 1), null); // 1 kg does not fill a 2 kg juicing bag
+  assert.deepEqual(juicingPlan(orange, 3.9), { bags: 1, bagPriceCents: 299 });
+  // However much there is, a bag never brings back more than the stock is worth fresh.
+  for (const product of [apple, orange, potato, avocado, lemon]) {
+    for (const qty of [0.5, 1, 1.5, 2.5, 3.9, 6, 13]) {
+      for (const option of allowedOptions({ product, qty, grade: 'A' })) {
+        const e = estimateOption({ product, qty, option });
+        assert.ok(e.marginGivenUpCents >= 0, `${product.id} ${qty} ${e.key}`);
+      }
+    }
+  }
+});
+
+test('a juicing bag must be a real discount on the same weight of fresh fruit', () => {
+  const cheapOrange = P('cheap-orange', 'kg', 80, 140, { juicing: true }); // 2 kg fresh is $2.80
+  assert.equal(juicingPlan(cheapOrange, 4), null);
+  assert.deepEqual(keys(allowedOptions({ product: cheapOrange, qty: 4, grade: 'A' })), ['markdown30', 'markdown50']);
+  const juiceLemon = { ...lemon, juicing: true }; // 2 kg is about 15 lemons, $13.69 fresh
+  assert.deepEqual(juicingPlan(juiceLemon, 16), { bags: 1, bagPriceCents: 299 });
+  assert.equal(juicingPlan(juiceLemon, 15), null); // 1.95 kg
+});
+
+test('an item heavier than a bag is not value-bagged unless the product says so', () => {
+  const melon = P('melon', 'each', 150, 349, { avgUnitKg: 2 });
+  assert.equal(valueBagPlan(melon, 4), null);
+  assert.deepEqual(keys(allowedOptions({ product: melon, qty: 4, grade: 'A' })), ['markdown30', 'markdown50']);
+  assert.deepEqual(valueBagPlan({ ...melon, valueBag: true }, 4), { bagQty: 1, bags: 4, bagPriceCents: 199 });
+  assert.deepEqual(valueBagPlan(avocado, 10), { bagQty: 5, bags: 2, bagPriceCents: 299 });
 });
 
 test('grade C can only be dumped', () => {
@@ -111,7 +146,7 @@ test('estimateOption: recovery = qty x sell x (1 - discount) x sell-through, rou
   const bag = estimateOption({ product: orange, qty: 5, option: { action: 'value_bag' } });
   assert.deepEqual([bag.bags, bag.bagPriceCents, bag.recoveredCents], [5, 199, 796]);
   const juice = estimateOption({ product: orange, qty: 5, option: { action: 'juicing' } });
-  assert.deepEqual([juice.bags, juice.bagPriceCents, juice.recoveredCents], [3, 299, 673]); // 672.75
+  assert.deepEqual([juice.bags, juice.bagPriceCents, juice.recoveredCents], [2, 299, 449]); // 448.5
   const dump = estimateOption({ product: orange, qty: 5, option: { action: 'dump' } });
   assert.deepEqual([dump.recoveredCents, dump.shrinkCents, dump.destination], [0, 900, 'bin']);
 });
@@ -124,7 +159,7 @@ test('estimateOption rejects bad input', () => {
 });
 
 test('recommendation picks the allowed option with the highest expected recovery', () => {
-  // Oranges: markdown 50% (8.48) beats 30% (8.38), value bags (7.96) and juicing (6.73).
+  // Oranges: markdown 50% (8.48) beats 30% (8.38), value bags (7.96) and juicing (4.49).
   const orangeRec = recommendDisposition({ product: orange, qty: 5, grade: 'A' });
   assert.equal(orangeRec.key, 'markdown50');
   assert.equal(orangeRec.reason, 'Recommend markdown 50%: recovers ~$8.48 of $9.00 cost (85% expected sell-through)');

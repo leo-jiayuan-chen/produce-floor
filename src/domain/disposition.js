@@ -102,14 +102,20 @@ function validateOption(option) {
  */
 export function valueBagPlan(product, qty, store) {
   const { valueBag } = getSettings(store);
-  const eligible = product.valueBag ?? (product.unit === 'kg' || product.unit === 'each');
+  // By default loose kg lines are bagged, and so are small "each" lines; a
+  // single item heavier than a bag (a pumpkin, a melon) is not.
+  const eligible =
+    product.valueBag ??
+    (product.unit === 'kg' ||
+      (product.unit === 'each' && ((product.valueBagUnits ?? 0) > 0 || qtyToKg(product, 1) <= valueBag.kgPerBag)));
   if (!eligible) return null;
   let bagQty;
   if (product.unit === 'kg') bagQty = valueBag.kgPerBag;
   else if (product.valueBagUnits) bagQty = product.valueBagUnits;
   else if (product.unit === 'each') bagQty = Math.max(1, Math.round(valueBag.kgPerBag / qtyToKg(product, 1)));
   else bagQty = 1;
-  const bags = Math.round(qty / bagQty);
+  // Only whole bags: half a kilo of stock does not fill a 1 kg bag.
+  const bags = Math.floor(qty / bagQty + 1e-9);
   if (bags < 1) return null;
   const ceiling = bagQty * product.sellCents * (1 - valueBag.minDiscount);
   const tiers = valueBag.tiersCents.filter((t) => t <= ceiling);
@@ -118,17 +124,22 @@ export function valueBagPlan(product, qty, store) {
 }
 
 /**
- * Juicing-bag plan, or null when the product is not juicing fruit or there is
- * not enough for one bag.
+ * Juicing-bag plan, or null when the product is not juicing fruit, there is
+ * not enough for one whole bag, or the bag price would not be a real discount
+ * on the same weight of fresh fruit.
  * @param {Product} product
  * @param {number} qty
  * @param {Partial<Store>} [store]
  */
 export function juicingPlan(product, qty, store) {
   if (!product.juicing) return null;
-  const { juicing } = getSettings(store);
-  const bags = Math.round(qtyToKg(product, qty) / juicing.kgPerBag);
+  const { juicing, valueBag } = getSettings(store);
+  const bags = Math.floor(qtyToKg(product, qty) / juicing.kgPerBag + 1e-9);
   if (bags < 1) return null;
+  const kgPerUnit = qtyToKg(product, 1);
+  if (!(kgPerUnit > 0)) return null;
+  const freshCents = (juicing.kgPerBag / kgPerUnit) * product.sellCents;
+  if (juicing.bagPriceCents > freshCents * (1 - valueBag.minDiscount)) return null;
   return { bags, bagPriceCents: juicing.bagPriceCents };
 }
 
