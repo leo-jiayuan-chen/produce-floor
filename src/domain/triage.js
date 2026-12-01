@@ -6,7 +6,7 @@
 
 import { fastMover, formatNumber, formatQty, formatRate, getProduct } from './catalog.js';
 import { GRADES, recommendDisposition } from './disposition.js';
-import { stockOnHand } from './expiry.js';
+import { daysOnShelf, daysRemaining, stockOnHand } from './expiry.js';
 import { formatCents, roundCents } from './money.js';
 import { coveredZoneIds, onShift, shiftLabel } from './roster.js';
 import { getSettings, nextDeliveryAt, storeTimeZone, tradingMinutesBetween } from './store.js';
@@ -232,13 +232,25 @@ export function chooseAssignee({ zoneId, zones, staff, shifts, openReports, now,
 /**
  * How a gap will be closed and what it costs in lost sales.
  * With no stock left from today's delivery it is out until the next delivery
- * and sales are lost for every trading hour until then.
+ * and sales are lost for every trading hour until then. With stock on hand it
+ * is empty for at least gapMinLostHours (or the SLA, if longer), counting only
+ * the trading hours in that window.
  * @param {{product: Product, products: Product[], batches?: Batch[], now: Date|string|number, store: Partial<Store>, slaMinutes: number}} args
  */
 export function planGap({ product, products, batches, now, store, slaMinutes }) {
   const settings = getSettings(store);
   const perHour = formatRate(product.hourlyUnits, product.unit, 'h');
   const price = formatCents(product.sellCents);
+  const emptyFor = () => {
+    const windowEnd = addMinutes(now, Math.max(settings.gapMinLostHours * 60, slaMinutes));
+    const hours = tradingMinutesBetween(now, windowEnd, store) / 60;
+    const atRiskCents = roundCents(product.hourlyUnits * product.sellCents * hours);
+    const text =
+      hours > 0
+        ? `Lost sales: ~${formatCents(atRiskCents)} while empty (${perHour} × ${price} × ${formatNumber(Math.round(hours * 10) / 10)} h)`
+        : 'No lost sales while the store is closed';
+    return { atRiskCents, text };
+  };
   if (batches) {
     const onHand = stockOnHand({ productId: product.id, batches, products, now, store });
     if (onHand <= 0) {
@@ -254,23 +266,32 @@ export function planGap({ product, products, batches, now, store, slaMinutes }) 
         ],
       };
     }
-    const hours = Math.max(settings.gapMinLostHours, slaMinutes / 60);
-    const atRiskCents = roundCents(product.hourlyUnits * product.sellCents * hours);
+    const at = toDate(now).getTime();
+    const fromToday = batches.some(
+      (b) =>
+        b.productId === product.id &&
+        b.qty > 0 &&
+        toDate(b.receivedAt).getTime() <= at &&
+        daysOnShelf(b, now, store) === 0 &&
+        daysRemaining(b, product, now, store) >= 0,
+    );
+    const lost = emptyFor();
     return {
       recommendation: { action: 'restock', onHandQty: onHand },
-      atRiskCents,
+      atRiskCents: lost.atRiskCents,
       reasons: [
-        `Restock from today's delivery (${formatQty(onHand, product.unit)} on hand)`,
-        `Lost sales: ~${formatCents(atRiskCents)} while empty (${perHour} × ${price} × ${formatNumber(hours)} h)`,
+        fromToday
+          ? `Restock from today's delivery (${formatQty(onHand, product.unit)} on hand)`
+          : `Restock from stock on hand (${formatQty(onHand, product.unit)} recorded, nothing came in today)`,
+        lost.text,
       ],
     };
   }
-  const hours = Math.max(settings.gapMinLostHours, slaMinutes / 60);
-  const atRiskCents = roundCents(product.hourlyUnits * product.sellCents * hours);
+  const lost = emptyFor();
   return {
     recommendation: { action: 'restock', onHandQty: null },
-    atRiskCents,
-    reasons: [`Lost sales: ~${formatCents(atRiskCents)} while empty (${perHour} × ${price} × ${formatNumber(hours)} h)`],
+    atRiskCents: lost.atRiskCents,
+    reasons: [lost.text],
   };
 }
 

@@ -208,6 +208,29 @@ test('gap with nothing left: out until the next delivery, lost sales over tradin
   assert.ok(r.reasons.includes('Lost sales: ~$159.60 until the delivery (8 punnets/h × $3.99 × 5 trading h)'));
 });
 
+test('gap with stock on hand: lost sales count trading hours only', () => {
+  // 21:50 on a weekday: ten minutes of trading left, not a full hour.
+  const late = syd('2026-12-15 21:50');
+  const r = planGap({ product: products[0], products, now: late, store, slaMinutes: 30 });
+  assert.equal(r.atRiskCents, 998); // 15 kg/h x $3.99 x 1/6 h
+  assert.deepEqual(r.reasons, ['Lost sales: ~$9.98 while empty (15 kg/h × $3.99 × 0.2 h)']);
+  // Never more than being out until the delivery.
+  const out = planGap({ product: products[0], products, batches: [], now: late, store, slaMinutes: 30 });
+  assert.ok(r.atRiskCents <= out.atRiskCents);
+  // After closing nothing is lost.
+  const closed = planGap({ product: products[0], products, now: syd('2026-12-15 22:15'), store, slaMinutes: 30 });
+  assert.equal(closed.atRiskCents, 0);
+  assert.deepEqual(closed.reasons, ['No lost sales while the store is closed']);
+});
+
+test("gap with only older stock on hand does not claim today's delivery", () => {
+  const batches = [{ batchId: 'B1', productId: 'potato', qty: 20, receivedAt: syd('2026-12-10 06:00') }];
+  const r = triage(report({ type: 'gap', zoneId: 'z-ground', productId: 'potato' }), ctx(MORNING, { batches }));
+  assert.deepEqual(r.recommendation, { action: 'restock', onHandQty: 20 });
+  assert.ok(r.reasons.includes('Restock from stock on hand (20 kg recorded, nothing came in today)'));
+  assert.ok(!r.reasons.some((t) => t.includes("today's delivery")));
+});
+
 test('out-of-stock lost sales follow the configured delivery time', () => {
   const late = { ...store, settings: { ...store.settings, delivery: { days: [0, 1, 2, 3, 4, 5, 6], time: '08:30' } } };
   const r = triage(report({ type: 'gap', zoneId: 'z-berries', productId: 'strawberry', now: PEAK }), ctx(PEAK, { batches: [], store: late }));
