@@ -4,3 +4,5 @@ coverage/
 *.log
 
 HANDOFF.md
+.notes/
+static/*/dist/

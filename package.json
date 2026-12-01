@@ -1,8 +1,8 @@
 {
-  "name": "produce-floor-ops",
-  "version": "0.1.0",
+  "name": "produce-desk",
+  "version": "0.2.0",
   "private": true,
-  "description": "Domain layer for a supermarket produce-department operations app: triage, dispositions, expiry and markdown lists, shrink reports and a demo store.",
+  "description": "Produce Desk: a Jira Service Management app for supermarket produce departments. Floor reports are triaged into priorities, dispositions and shrink reports.",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -10,7 +10,17 @@
   "scripts": {
     "test": "node --test",
     "coverage": "node --test --experimental-test-coverage",
-    "demo": "node scripts/demo.js"
+    "demo": "node scripts/demo.js",
+    "build": "node scripts/build-ui.js"
   },
-  "license": "UNLICENSED"
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@forge/api": "^8.5.1",
+    "@forge/kvs": "^2.1.3",
+    "@forge/resolver": "^2.0.2"
+  },
+  "devDependencies": {
+    "@forge/bridge": "^7.4.0",
+    "esbuild": "^0.28.2"
+  }
 }
