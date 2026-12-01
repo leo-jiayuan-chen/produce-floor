@@ -7,6 +7,7 @@
 //   pd:r:<id>            live reports: open demo reports and every Jira one
 //   pd:l:<id>            ledger entries written after the store was loaded
 //   pd:config            Jira project, staff to account mapping, priorities
+//   pd:catalog           zones and products, for the portal form
 //
 // History chunks are written once per load and never change, so concurrent
 // writers only ever touch one small record each.
@@ -23,6 +24,7 @@ const BATCHES = 'pd:batches';
 const HIST = 'pd:hist:';
 const REPORT = 'pd:r:';
 const LEDGER = 'pd:l:';
+const CATALOG = 'pd:catalog';
 const VERSION = 1;
 
 const byTime = (field) => (a, b) => Date.parse(a[field]) - Date.parse(b[field]) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -72,6 +74,7 @@ export async function loadDemoStore(now = new Date()) {
   const chunks = chunkJson(history);
   await inParallel(chunks.map((c, i) => [i, c]), 4, ([i, c]) => kvs.set(`${HIST}${gen}:${i}`, c));
   await kvs.set(BATCHES, data.batches);
+  await kvs.set(CATALOG, catalogOf(data));
 
   const [oldReports, oldLedger] = await Promise.all([listPrefix(REPORT), listPrefix(LEDGER)]);
   const stale = [...oldReports, ...oldLedger].filter((e) => !e.value?.issueKey).map((e) => e.key);
@@ -83,6 +86,20 @@ export async function loadDemoStore(now = new Date()) {
     await inParallel([...Array(old.chunks).keys()], 4, (i) => kvs.delete(`${HIST}${old.gen}:${i}`));
   }
   return { asOf: now.toISOString(), reports: data.reports.length + live.length - resolved.length, live: live.length };
+}
+
+const catalogOf = (data) => ({
+  zones: data.zones.map(({ id, name }) => ({ id, name })),
+  products: data.products.map(({ id, name, unit, zoneId }) => ({ id, name, unit, zoneId })),
+});
+
+/** Zones and products only: what the portal form needs, without the history. */
+export async function loadCatalog() {
+  const saved = await kvs.get(CATALOG);
+  if (saved?.zones?.length) return saved;
+  const catalog = catalogOf(await loadState());
+  await kvs.set(CATALOG, catalog);
+  return catalog;
 }
 
 /**

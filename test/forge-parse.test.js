@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDemoStore } from '../src/domain/seed.js';
 import { triage } from '../src/domain/triage.js';
-import { findProduct, missingFields, reportFromPanel, reportFromRequest, reportFromText } from '../src/forge/parse.js';
+import { findProduct, missingFields, panelFields, reportFromPanel, reportFromRequest, reportFromText } from '../src/forge/parse.js';
 
 const NOW = '2026-12-02T03:15:00.000Z';
 const ctx = createDemoStore({ now: NOW });
@@ -100,4 +100,14 @@ test('the panel wins, and text only fills what the panel left out', () => {
   assert.deepEqual(clash.missing, []);
 
   assert.equal(reportFromRequest({ text: 'Avocado gap' }, ctx).source, 'text');
+});
+
+test('a submitted panel value reads the same as a plain one', () => {
+  const stored = { fields: [{ key: 'pd', value: 1 }, { key: 'type', value: 'hazard' }, { key: 'zoneId', value: 'z-leafy' }, { key: 'kind', value: 'spill' }, { value: 'no key' }] };
+  assert.deepEqual(panelFields(stored), { pd: 1, type: 'hazard', zoneId: 'z-leafy', kind: 'spill' });
+  assert.deepEqual(panelFields({ pd: 1, report: { type: 'gap' } }), { type: 'gap', pd: 1 });
+  assert.deepEqual(panelFields(null), {});
+  const { report, missing } = reportFromPanel(stored, ctx);
+  assert.deepEqual(missing, []);
+  assert.deepEqual(report, { type: 'hazard', zoneId: 'z-leafy', kind: 'spill' });
 });

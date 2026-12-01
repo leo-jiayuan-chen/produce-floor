@@ -2,6 +2,7 @@
 // asUser explicitly (project setup).
 
 import api, { route } from '@forge/api';
+import { panelFields } from './parse.js';
 
 export const TRIAGE_PROPERTY = 'produce-desk-triage';
 export const APP_UUID = '59b3e92b-2148-4148-80f9-745e60c6decb';
@@ -60,8 +61,8 @@ export async function findPanelValue(key) {
   const ours = keys.filter((k) => k.includes(APP_UUID) || k.includes('produce-desk'));
   for (const k of [...ours, ...keys.filter((k) => !ours.includes(k))]) {
     const value = await getIssueProperty(key, k);
-    const v = value?.report ?? value;
-    if (value && (value.pd === 1 || (v && typeof v === 'object' && typeof v.type === 'string' && (v.zoneId || v.productId)))) {
+    const v = panelFields(value);
+    if (v.pd === 1 || (typeof v.type === 'string' && (v.zoneId || v.productId))) {
       return { propertyKey: k, value };
     }
   }

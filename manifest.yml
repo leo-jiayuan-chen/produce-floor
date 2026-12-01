@@ -171,6 +171,14 @@ modules:
       resource: floor-ui
       resolver:
         function: floorResolver
+  jiraServiceManagement:portalRequestCreatePropertyPanel:
+    - key: produce-report-panel
+      title: Floor report
+      layout: basic
+      viewportSize: medium
+      resource: portal-ui
+      resolver:
+        function: portalResolver
   trigger:
     - key: pd-installed
       function: onInstalled
@@ -200,9 +208,13 @@ modules:
       handler: index.onIssueEvent
     - key: floorResolver
       handler: index.floorHandler
+    - key: portalResolver
+      handler: index.portalHandler
 resources:
   - key: floor-ui
     path: static/floor/dist
+  - key: portal-ui
+    path: static/portal/dist
 permissions:
   scopes:
     - storage:app

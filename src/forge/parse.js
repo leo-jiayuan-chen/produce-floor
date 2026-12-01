@@ -14,11 +14,25 @@ const num = (v) => {
 };
 
 /**
+ * The panel's fields as one object. Jira stores what the panel submitted
+ * ({ fields: [{ key, value }] }) under the app id; a plain object or
+ * { report } is read as it is.
+ */
+export function panelFields(value) {
+  if (!value || typeof value !== 'object') return {};
+  if (Array.isArray(value.fields)) {
+    return panelFields(Object.fromEntries(value.fields.filter((f) => f && f.key).map((f) => [f.key, f.value])));
+  }
+  if (value.report && typeof value.report === 'object') return { ...value.report, ...(value.pd ? { pd: value.pd } : {}) };
+  return value;
+}
+
+/**
  * Draft report from the portal panel's issue property.
  * @returns {{report: object, missing: string[]}}
  */
 export function reportFromPanel(value, ctx) {
-  const src = value && typeof value === 'object' ? (value.report ?? value) : {};
+  const src = panelFields(value);
   /** @type {any} */
   const report = {};
   for (const f of PANEL_FIELDS) if (src[f] !== undefined && src[f] !== null && src[f] !== '') report[f] = src[f];

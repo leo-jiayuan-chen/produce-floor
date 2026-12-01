@@ -1,0 +1,160 @@
+// Portal request form panel: structured floor report fields. Every change is
+// handed to the portal with view.submit; Jira saves it on the request when
+// the form is sent, and the issue trigger triages from it.
+
+import { invoke, view } from '@forge/bridge';
+
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const TYPES = [
+  { key: 'damaged', label: 'Damaged stock', icon: 'i-damaged' },
+  { key: 'gap', label: 'Empty shelf', icon: 'i-gap' },
+  { key: 'price', label: 'Price tag', icon: 'i-price' },
+  { key: 'hazard', label: 'Hazard', icon: 'i-drop' },
+];
+const GRADES = [
+  { key: 'A', label: 'Cosmetic', sub: 'Grade A' },
+  { key: 'B', label: 'Soft or near date', sub: 'Grade B' },
+  { key: 'C', label: 'Mould or leaking', sub: 'Grade C' },
+];
+const ISSUES = [
+  { key: 'missing', label: 'No tag' },
+  { key: 'wrong_price', label: 'Wrong price' },
+  { key: 'wrong_product', label: 'Tag for another product' },
+];
+const KINDS = [
+  { key: 'spill', label: 'Spill' },
+  { key: 'wet_floor', label: 'Wet floor' },
+  { key: 'broken_crate', label: 'Broken crate' },
+  { key: 'other', label: 'Something else' },
+];
+const UNIT = { kg: 'kg', each: 'each', bunch: 'bunches', punnet: 'punnets', bag: 'bags' };
+
+const F = { type: null, zoneId: '', productId: '', qty: '', grade: null, facingsEmpty: '', issue: null, kind: null };
+let catalog = { zones: [], products: [] };
+
+const choice = (list, name, current) => list.map((o) => `
+  <button type="button" class="opt${current === o.key ? ' on' : ''}" data-${name}="${esc(o.key)}" aria-pressed="${current === o.key}">
+    ${o.icon ? `<svg class="ic" aria-hidden="true"><use href="#${o.icon}"/></svg>` : ''}<span>${esc(o.label)}</span>${o.sub ? `<em>${esc(o.sub)}</em>` : ''}
+  </button>`).join('');
+
+const product = () => catalog.products.find((p) => p.id === F.productId);
+const show = (id, on) => { $(id).hidden = !on; };
+
+function render() {
+  $('#types').innerHTML = choice(TYPES, 'type', F.type);
+  $('#grades').innerHTML = choice(GRADES, 'grade', F.grade);
+  $('#issues').innerHTML = choice(ISSUES, 'issue', F.issue);
+  $('#kinds').innerHTML = choice(KINDS, 'kind', F.kind);
+
+  const t = F.type;
+  show('#whereField', !!t);
+  show('#productField', !!t && t !== 'hazard');
+  show('#qtyField', t === 'damaged');
+  show('#gradeField', t === 'damaged');
+  show('#facingsField', t === 'gap');
+  show('#issueField', t === 'price');
+  show('#kindField', t === 'hazard');
+
+  $('#zone').innerHTML = `<option value="">Choose a zone</option>` +
+    catalog.zones.map((z) => `<option value="${esc(z.id)}"${z.id === F.zoneId ? ' selected' : ''}>${esc(z.name)}</option>`).join('');
+  const list = catalog.products.filter((p) => !F.zoneId || p.zoneId === F.zoneId).sort((a, b) => a.name.localeCompare(b.name));
+  $('#product').innerHTML = `<option value="">${F.zoneId ? 'Choose a product' : 'Choose a zone first'}</option>` +
+    list.map((p) => `<option value="${esc(p.id)}"${p.id === F.productId ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
+  $('#product').disabled = !F.zoneId;
+  $('#qty').value = F.qty;
+  $('#qtyUnit').textContent = UNIT[product()?.unit] ?? '';
+  $('#facings').value = F.facingsEmpty;
+}
+
+function report() {
+  const out = { pd: 1, type: F.type, zoneId: F.zoneId };
+  if (F.type !== 'hazard') out.productId = F.productId;
+  if (F.type === 'damaged') {
+    if (Number(F.qty) > 0) out.qty = Number(F.qty);
+    out.grade = F.grade;
+  }
+  if (F.type === 'gap' && F.facingsEmpty !== '') out.facingsEmpty = Number(F.facingsEmpty);
+  if (F.type === 'price') out.issue = F.issue;
+  if (F.type === 'hazard') out.kind = F.kind;
+  return out;
+}
+
+function valid() {
+  if (!F.type || !F.zoneId) return false;
+  if (F.type !== 'hazard' && !F.productId) return false;
+  if (F.type === 'damaged') return Number(F.qty) > 0 && !!F.grade;
+  if (F.type === 'gap') return F.facingsEmpty === '' || (Number.isInteger(Number(F.facingsEmpty)) && Number(F.facingsEmpty) > 0);
+  if (F.type === 'price') return !!F.issue;
+  if (F.type === 'hazard') return !!F.kind;
+  return false;
+}
+
+let pending = null;
+function submit() {
+  clearTimeout(pending);
+  pending = setTimeout(() => {
+    // Nothing picked: leave the form alone so other request types still send.
+    if (!F.type) {
+      view.submit({ fields: [], isValid: true }).catch(() => {});
+      return;
+    }
+    const r = report();
+    const fields = Object.entries(r).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([key, value]) => ({ key, value }));
+    view.submit({ fields, isValid: valid() }).catch((e) => { $('#err').textContent = `Could not save the report details: ${e?.message ?? e}`; });
+  }, 150);
+}
+
+function update(patch) {
+  Object.assign(F, patch);
+  render();
+  submit();
+}
+
+function stepQty(dir) {
+  const unit = product()?.unit;
+  const step = unit === 'kg' ? 0.5 : 1;
+  const n = Math.max(0, (Number(F.qty) || 0) + dir * step);
+  update({ qty: n ? String(Math.round(n * 10) / 10) : '' });
+}
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const d = b.dataset;
+  if (d.type) {
+    const keepProduct = d.type !== 'hazard';
+    update({ type: d.type, productId: keepProduct ? F.productId : '', grade: null, issue: null, kind: null });
+  } else if (d.grade) update({ grade: d.grade });
+  else if (d.issue) update({ issue: d.issue });
+  else if (d.kind) update({ kind: d.kind });
+  else if (d.step) stepQty(Number(d.step));
+  else if (d.facings) {
+    const n = Math.max(0, (Number(F.facingsEmpty) || 0) + Number(d.facings));
+    update({ facingsEmpty: n ? String(n) : '' });
+  }
+});
+$('#zone').addEventListener('change', (e) => {
+  const zoneId = e.target.value;
+  const keep = catalog.products.some((p) => p.id === F.productId && p.zoneId === zoneId);
+  update({ zoneId, productId: keep ? F.productId : '' });
+});
+$('#product').addEventListener('change', (e) => update({ productId: e.target.value }));
+$('#qty').addEventListener('input', (e) => { F.qty = e.target.value; submit(); });
+$('#facings').addEventListener('input', (e) => { F.facingsEmpty = e.target.value; submit(); });
+$('#form').addEventListener('submit', (e) => e.preventDefault());
+
+(async () => {
+  render();
+  try {
+    const res = await invoke('portalOptions');
+    if (res?.error) throw new Error(res.error);
+    catalog = { zones: res.zones ?? [], products: res.products ?? [] };
+  } catch (e) {
+    $('#err').textContent = `Could not load the store's zones and products: ${e?.message ?? e}`;
+  }
+  $('#form').classList.remove('is-loading');
+  render();
+  submit();
+})();

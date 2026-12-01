@@ -4,7 +4,7 @@
 import Resolver from '@forge/resolver';
 import { applyBatchDecision, applyReportDecision } from './decide.js';
 import { createServiceProject, getProject, listServiceDesks, myself } from './jira.js';
-import { loadDemoStore, loadState, setConfig } from './storage.js';
+import { loadCatalog, loadDemoStore, loadState, setConfig } from './storage.js';
 import { floorView } from './views.js';
 
 const PROJECT_KEY = /^[A-Z][A-Z0-9]{1,9}$/;
@@ -84,3 +84,9 @@ floor.define('linkMe', safe('linkMe', async ({ staffId }, ctx) => {
 }));
 
 export const floorHandler = floor.getDefinitions();
+
+// Portal form: zones and products for the pickers. Runs for portal customers,
+// so it returns the catalog only.
+const portal = new Resolver();
+portal.define('portalOptions', safe('portalOptions', async () => loadCatalog()));
+export const portalHandler = portal.getDefinitions();
