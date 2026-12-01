@@ -42,11 +42,23 @@ const choice = (list, name, current) => list.map((o) => `
 const product = () => catalog.products.find((p) => p.id === F.productId);
 const show = (id, on) => { $(id).hidden = !on; };
 
+// Buttons are drawn once and then only toggled, so keyboard focus stays on
+// the button that was pressed.
+function paint(id, list, name, current) {
+  const box = $(id);
+  if (!box.children.length) box.innerHTML = choice(list, name, current);
+  for (const b of box.querySelectorAll('button')) {
+    const on = b.dataset[name] === current;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+}
+
 function render() {
-  $('#types').innerHTML = choice(TYPES, 'type', F.type);
-  $('#grades').innerHTML = choice(GRADES, 'grade', F.grade);
-  $('#issues').innerHTML = choice(ISSUES, 'issue', F.issue);
-  $('#kinds').innerHTML = choice(KINDS, 'kind', F.kind);
+  paint('#types', TYPES, 'type', F.type);
+  paint('#grades', GRADES, 'grade', F.grade);
+  paint('#issues', ISSUES, 'issue', F.issue);
+  paint('#kinds', KINDS, 'kind', F.kind);
 
   const t = F.type;
   show('#whereField', !!t);
