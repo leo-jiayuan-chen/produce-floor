@@ -25,7 +25,8 @@ const HIST = 'pd:hist:';
 const REPORT = 'pd:r:';
 const LEDGER = 'pd:l:';
 const CATALOG = 'pd:catalog';
-const VERSION = 1;
+/** Bump when the seed changes, so a site still holding the old demo store regenerates it. */
+const VERSION = 2;
 
 const byTime = (field) => (a, b) => Date.parse(a[field]) - Date.parse(b[field]) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
