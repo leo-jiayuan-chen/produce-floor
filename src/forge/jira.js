@@ -132,9 +132,12 @@ export async function myself(as = 'user') {
 }
 
 export async function createServiceProject({ key, name, leadAccountId }) {
+  // Sites offer different templates. A 400 for a missing template comes back
+  // in the site's language, so any 400 moves on to the next one.
   const templates = [
+    'com.atlassian.servicedesk:simplified-general-service-desk-business',
+    'com.atlassian.servicedesk:simplified-facilities-service-desk',
     'com.atlassian.servicedesk:simplified-general-service-desk-it',
-    'com.atlassian.servicedesk:simplified-general-service-desk',
     'com.atlassian.servicedesk:simplified-it-service-management',
   ];
   let last;
@@ -147,7 +150,7 @@ export async function createServiceProject({ key, name, leadAccountId }) {
       });
     } catch (e) {
       last = e;
-      if (!(e instanceof JiraError) || e.status !== 400 || !/template/i.test(e.message)) throw e;
+      if (!(e instanceof JiraError) || e.status !== 400) throw e;
     }
   }
   throw last;
