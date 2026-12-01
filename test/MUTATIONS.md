@@ -6,7 +6,9 @@ recorded, and the file was restored. A mutation is "killed" when at least one
 test fails. Rows 1-23 were all killed. Rows 24-32 (12/2, after the seed rebuild)
 had four survivors; see the notes under the table. Rows 33-43 (12/2, fix
 pass) also cover `src/forge` and were all killed. The floor map's alert filter
-(`static/floor/src/main.js`) has no unit test and was checked on screen.
+(`static/floor/src/main.js`) has no unit test. The built bundle carries it,
+but the live demo data had no held-back hazard, so it has not been seen
+working on screen.
 
 The runner applied each change by exact string match (exactly one match
 required) and restored the original file afterwards.
