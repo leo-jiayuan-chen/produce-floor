@@ -1,0 +1,150 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  EARLY_MARKDOWN_DAYS,
+  NEAR_EXPIRY_DAYS,
+  dateRule,
+  daysOnShelf,
+  daysRemaining,
+  markdownList,
+  stockOnHand,
+  todaysExpiryList,
+} from '../src/domain/expiry.js';
+
+// December in Sydney is UTC+11.
+const syd = (local) => new Date(`${local.replace(' ', 'T')}:00+11:00`).toISOString();
+const store = { timeZone: 'Australia/Sydney' };
+// Always trading: daily sales are exactly 24 x hourly, which keeps the sell-through maths exact.
+const alwaysOpen = { timeZone: 'Australia/Sydney', settings: { tradingHours: null } };
+const NOW = syd('2026-12-15 07:30'); // Tuesday morning markdown walk
+
+const P = (id, name, unit, shelfLifeDays, hourlyUnits, markdownEarly, extra = {}) => ({
+  id,
+  name,
+  unit,
+  costCents: 100,
+  sellCents: 300,
+  shelfLifeDays,
+  hourlyUnits,
+  markdownEarly,
+  zoneId: 'z-test',
+  avgUnitKg: unit === 'kg' ? undefined : 0.2,
+  ...extra,
+});
+const spinach = P('spinach', 'English Spinach', 'bunch', 3, 2, true, { costCents: 180 });
+const potato = P('potato', 'Washed Potatoes', 'kg', 21, 5, false, { costCents: 150 });
+const basil = P('basil', 'Basil', 'bunch', 3, 0.5, true, { costCents: 120 });
+const lettuce = P('lettuce', 'Butter Lettuce', 'each', 4, 0.5, false);
+const products = [spinach, potato, basil, lettuce];
+const batch = (batchId, productId, qty, receivedLocal) => ({ batchId, productId, qty, receivedAt: syd(receivedLocal) });
+
+test('days on shelf follow the local calendar, not 24-hour blocks', () => {
+  // Delivered 06:00 Tuesday (19:00 Monday UTC): still day 0 at 23:30 Tuesday.
+  assert.equal(daysOnShelf(batch('b', 'spinach', 1, '2026-12-15 06:00'), syd('2026-12-15 23:30'), store), 0);
+  // Ten minutes after local midnight it is a day older.
+  assert.equal(daysOnShelf(batch('b', 'spinach', 1, '2026-12-14 23:50'), syd('2026-12-15 00:10'), store), 1);
+});
+
+test('days remaining = shelf life - days on shelf; 0 is the last day', () => {
+  assert.equal(daysRemaining(batch('b', 'spinach', 1, '2026-12-15 06:00'), spinach, NOW, store), 3);
+  assert.equal(daysRemaining(batch('b', 'spinach', 1, '2026-12-12 06:00'), spinach, NOW, store), 0);
+  assert.equal(daysRemaining(batch('b', 'spinach', 1, '2026-12-11 06:00'), spinach, NOW, store), -1);
+});
+
+test('dateRule boundaries', () => {
+  assert.equal(NEAR_EXPIRY_DAYS, 1);
+  assert.equal(EARLY_MARKDOWN_DAYS, 2);
+  assert.deepEqual(dateRule(-1, potato), { reason: 'expired', option: { action: 'dump' } });
+  assert.deepEqual(dateRule(0, potato), { reason: 'near_expiry', option: { action: 'markdown', discountPct: 50 } });
+  assert.deepEqual(dateRule(1, potato), { reason: 'near_expiry', option: { action: 'markdown', discountPct: 50 } });
+  assert.equal(dateRule(2, potato), null);
+  assert.deepEqual(dateRule(2, spinach), { reason: 'near_expiry', option: { action: 'markdown', discountPct: 30 } });
+  assert.equal(dateRule(3, spinach), null);
+});
+
+test('stockOnHand counts arrived, unexpired stock only', () => {
+  const batches = [
+    batch('b1', 'potato', 0.1, '2026-12-14 06:00'),
+    batch('b2', 'potato', 0.2, '2026-12-15 06:00'),
+    batch('b3', 'potato', 9, '2026-12-16 06:00'), // tomorrow's delivery
+    batch('b4', 'spinach', 4, '2026-12-11 06:00'), // past shelf life
+    batch('b5', 'spinach', 6, '2026-12-14 06:00'),
+    batch('b6', 'spinach', 0, '2026-12-15 06:00'),
+  ];
+  assert.equal(stockOnHand({ productId: 'potato', batches, products, now: NOW, store }), 0.3);
+  assert.equal(stockOnHand({ productId: 'spinach', batches, products, now: NOW, store }), 6);
+  assert.equal(stockOnHand({ productId: 'nope', batches, products, now: NOW, store }), 0);
+});
+
+test('markdown list: expired, last day, one day left, and two days left on a fragile line', () => {
+  const batches = [
+    batch('s-fri', 'spinach', 2, '2026-12-11 06:00'),
+    batch('s-sat', 'spinach', 4, '2026-12-12 06:00'),
+    batch('s-sun', 'spinach', 6, '2026-12-13 06:00'),
+    batch('s-mon', 'spinach', 8, '2026-12-14 06:00'),
+    batch('s-tue', 'spinach', 10, '2026-12-15 06:00'),
+    batch('p-old', 'potato', 5, '2026-11-25 06:00'), // 20 days of 21
+    batch('p-ok', 'potato', 5, '2026-11-27 06:00'), // 3 days left, not fragile
+  ];
+  const list = markdownList({ batches, products, now: NOW, store });
+  const byId = new Map(list.map((i) => [i.batchId, i]));
+  assert.deepEqual([...byId.keys()].sort(), ['p-old', 's-fri', 's-mon', 's-sat', 's-sun']);
+  assert.equal(byId.get('s-fri')?.text, '2 bunches English Spinach: Past shelf life by 1 day → dump');
+  assert.equal(byId.get('s-fri')?.reason, 'expired');
+  assert.equal(byId.get('s-sat')?.text, '4 bunches English Spinach: Near expiry: last day → markdown 50%');
+  assert.equal(byId.get('s-sun')?.text, '6 bunches English Spinach: Near expiry: 1 day left → markdown 50%');
+  assert.equal(byId.get('s-mon')?.text, '8 bunches English Spinach: Near expiry: 2 days left on a fragile line → markdown 30%');
+  assert.equal(byId.get('p-old')?.text, '5 kg Washed Potatoes: Near expiry: 1 day left → markdown 50%');
+  const mon = /** @type {any} */ (byId.get('s-mon'));
+  assert.equal(mon.daysOnShelf, 1);
+  assert.equal(mon.daysRemaining, 2);
+  assert.equal(mon.atRiskCents, 1440);
+  assert.equal(mon.recoveredCents, 1008); // 8 x 300 x 0.7 x 0.6
+  assert.equal(mon.shrinkCents, 432);
+  assert.equal(mon.daysToSell, null);
+  // Sorted by $ at risk, largest first.
+  assert.deepEqual(list.map((i) => i.atRiskCents), [...list.map((i) => i.atRiskCents)].sort((a, b) => b - a));
+  assert.equal(list[0].batchId, 's-mon');
+});
+
+test('slow seller: listed only when stock on hand / daily sales is more than the days left', () => {
+  // Basil sells 0.5/h x 24 h = 12 bunches a day; delivered today it has 3 days.
+  const exact = markdownList({ batches: [batch('b', 'basil', 36, '2026-12-15 06:00')], products, now: NOW, store: alwaysOpen });
+  assert.deepEqual(exact, []); // 36 / 12 = 3 days: sells through just in time
+  const [over] = markdownList({ batches: [batch('b', 'basil', 37, '2026-12-15 06:00')], products, now: NOW, store: alwaysOpen });
+  assert.equal(over.reason, 'slow_seller');
+  assert.deepEqual(over.option, { action: 'markdown', discountPct: 30 });
+  assert.equal(over.daysToSell, 3.1);
+  assert.equal(over.text, '37 bunches Basil: Slow seller: 3.1 days of stock at 12 bunches/day, 3 days left → markdown 30%');
+});
+
+test('slow seller uses the real trading hours by default', () => {
+  // 0.5/h x 101/7 h a day = 7.21 a day; 29 bunches is 4 days of stock with 3 left.
+  const [item] = markdownList({ batches: [batch('b', 'basil', 29, '2026-12-15 06:00')], products, now: NOW, store });
+  assert.equal(item.text, '29 bunches Basil: Slow seller: 4 days of stock at 7.21 bunches/day, 3 days left → markdown 30%');
+});
+
+test('slow seller is checked first-in-first-out: a new batch waits behind older stock', () => {
+  // Lettuce: 12 a day. Older 30 (3 days left) sells in 2.5 days; the new 20
+  // only after 50 / 12 = 4.2 days, but it has 4.
+  const batches = [batch('old', 'lettuce', 30, '2026-12-14 06:00'), batch('new', 'lettuce', 20, '2026-12-15 06:00')];
+  const list = markdownList({ batches, products, now: NOW, store: alwaysOpen });
+  assert.deepEqual(list.map((i) => [i.batchId, i.reason, i.daysToSell]), [['new', 'slow_seller', 4.2]]);
+});
+
+test('stock already on the list does not count against the next batch', () => {
+  // The old 40 has 1 day left and goes to markdown; the new 40 then needs 3.3 of its 4 days.
+  const batches = [batch('old', 'lettuce', 40, '2026-12-12 06:00'), batch('new', 'lettuce', 40, '2026-12-15 06:00')];
+  const list = markdownList({ batches, products, now: NOW, store: alwaysOpen });
+  assert.deepEqual(list.map((i) => [i.batchId, i.reason]), [['old', 'near_expiry']]);
+});
+
+test('markdown list ignores empty batches, future deliveries and unknown products', () => {
+  const batches = [
+    batch('empty', 'spinach', 0, '2026-12-12 06:00'),
+    batch('future', 'spinach', 5, '2026-12-16 06:00'),
+    batch('ghost', 'dragonfruit', 5, '2026-12-01 06:00'),
+  ];
+  assert.deepEqual(markdownList({ batches, products, now: NOW, store }), []);
+  assert.equal(todaysExpiryList, markdownList);
+});

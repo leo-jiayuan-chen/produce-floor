@@ -1,0 +1,107 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  coveredZoneIds,
+  crossesMidnight,
+  isShiftActive,
+  onShift,
+  shiftLabel,
+  shiftStartedAt,
+  validateRoster,
+} from '../src/domain/roster.js';
+
+const TZ = 'Australia/Sydney';
+// December in Sydney is UTC+11.
+const syd = (local) => new Date(`${local.replace(' ', 'T')}:00+11:00`).toISOString();
+
+const staff = [
+  { id: 'S01', name: 'Priya Nair', role: 'lead', zoneIds: ['z-markdown'] },
+  { id: 'S03', name: 'Mia Lawson', role: 'team', zoneIds: ['z-leafy'] },
+  { id: 'S04', name: 'Josh Kowalski', role: 'team', zoneIds: ['z-leafy', 'z-ground'] },
+  { id: 'S08', name: 'Ben Tran', role: 'team', zoneIds: ['z-ground'] },
+];
+// Tuesday 15 Dec 2026: early 06:00-14:30 and late 14:00-22:00 overlap for half an hour.
+const shifts = [
+  { id: 'early-S01', staffId: 'S01', weekday: 2, start: '06:00', end: '14:30' },
+  { id: 'early-S04', staffId: 'S04', weekday: 2, start: '06:00', end: '14:30' },
+  { id: 'late-S03', staffId: 'S03', weekday: 2, start: '14:00', end: '22:00' },
+  { id: 'night-S08', staffId: 'S08', weekday: 0, start: '22:00', end: '04:00', zoneIds: ['z-leafy', 'z-ground'] },
+];
+const ids = (list) => list.map((e) => e.member.id);
+
+test('shiftLabel and crossesMidnight', () => {
+  assert.equal(shiftLabel(shifts[2]), '14:00–22:00');
+  assert.equal(crossesMidnight(shifts[2]), false);
+  assert.equal(crossesMidnight(shifts[3]), true);
+  assert.equal(crossesMidnight({ start: '06:00', end: '06:00' }), true); // a full 24 hours
+});
+
+test('isShiftActive: start inclusive, end exclusive', () => {
+  assert.equal(isShiftActive(shifts[2], syd('2026-12-15 14:00'), TZ), true);
+  assert.equal(isShiftActive(shifts[2], syd('2026-12-15 13:59'), TZ), false);
+  assert.equal(isShiftActive(shifts[2], syd('2026-12-15 21:59'), TZ), true);
+  assert.equal(isShiftActive(shifts[2], syd('2026-12-15 22:00'), TZ), false);
+  assert.equal(isShiftActive(shifts[2], syd('2026-12-16 15:00'), TZ), false); // Wednesday
+});
+
+test('the 14:00-14:30 handover overlap has both shifts on the floor', () => {
+  assert.deepEqual(ids(onShift({ staff, shifts, now: syd('2026-12-15 13:59'), timeZone: TZ })), ['S01', 'S04']);
+  assert.deepEqual(ids(onShift({ staff, shifts, now: syd('2026-12-15 14:15'), timeZone: TZ })), ['S01', 'S03', 'S04']);
+  assert.deepEqual(ids(onShift({ staff, shifts, now: syd('2026-12-15 14:30'), timeZone: TZ })), ['S03']);
+});
+
+test('a shift crossing midnight is on until its end the next morning', () => {
+  assert.deepEqual(ids(onShift({ staff, shifts, now: syd('2026-12-20 22:00'), timeZone: TZ })), ['S08']); // Sunday
+  assert.deepEqual(ids(onShift({ staff, shifts, now: syd('2026-12-21 03:59'), timeZone: TZ })), ['S08']); // Monday
+  assert.deepEqual(ids(onShift({ staff, shifts, now: syd('2026-12-21 04:00'), timeZone: TZ })), []);
+  // It started on Sunday's date, not Monday's.
+  assert.equal(shiftStartedAt(shifts[3], syd('2026-12-21 02:00'), TZ).toISOString(), syd('2026-12-20 22:00'));
+  assert.equal(shiftStartedAt(shifts[3], syd('2026-12-20 23:00'), TZ).toISOString(), syd('2026-12-20 22:00'));
+  assert.equal(shiftStartedAt(shifts[2], syd('2026-12-15 15:00'), TZ).toISOString(), syd('2026-12-15 14:00'));
+});
+
+test('nobody on shift gives an empty list', () => {
+  assert.deepEqual(onShift({ staff, shifts, now: syd('2026-12-15 23:00'), timeZone: TZ }), []);
+});
+
+test('two overlapping shifts for one person: the earlier one wins; unknown staff are ignored', () => {
+  const extra = [
+    ...shifts,
+    { id: 'double-S04', staffId: 'S04', weekday: 2, start: '10:00', end: '18:00' },
+    { id: 'ghost', staffId: 'S99', weekday: 2, start: '06:00', end: '22:00' },
+  ];
+  const at = onShift({ staff, shifts: extra, now: syd('2026-12-15 12:00'), timeZone: TZ });
+  assert.deepEqual(ids(at), ['S01', 'S04']);
+  assert.equal(at[1].shift.id, 'early-S04');
+});
+
+test('coveredZoneIds: shift override, else the person, else none', () => {
+  assert.deepEqual(coveredZoneIds(staff[3], shifts[3]), ['z-leafy', 'z-ground']);
+  assert.deepEqual(coveredZoneIds(staff[1], shifts[2]), ['z-leafy']);
+  assert.deepEqual(coveredZoneIds(/** @type {any} */ ({ id: 'x' }), /** @type {any} */ ({})), []);
+});
+
+test('validateRoster', () => {
+  const zones = [{ id: 'z-leafy' }, { id: 'z-ground' }, { id: 'z-markdown' }];
+  assert.deepEqual(validateRoster(staff, shifts, zones), []);
+  const errors = validateRoster(
+    /** @type {any} */ ([...staff, { id: 'S01', name: 'Copy', role: 'boss', zoneIds: ['z-roof'] }]),
+    /** @type {any} */ ([
+      ...shifts,
+      { id: 'early-S01', staffId: 'S77', weekday: 7, start: '6:00', end: '14:30', zoneIds: ['z-roof'] },
+    ]),
+    zones,
+  );
+  for (const expected of [
+    'staff S01: duplicate id',
+    'staff S01: role must be lead or team',
+    'staff S01: unknown zone z-roof',
+    'shift early-S01: duplicate id',
+    'shift early-S01: unknown staff S77',
+    'shift early-S01: weekday must be 0-6',
+    'shift early-S01: start/end must be HH:MM',
+    'shift early-S01: unknown zone z-roof',
+  ]) {
+    assert.ok(errors.includes(expected), `missing error: ${expected}\n${errors.join('\n')}`);
+  }
+});

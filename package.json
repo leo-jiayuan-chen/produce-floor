@@ -1,0 +1,16 @@
+{
+  "name": "produce-floor-ops",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Domain layer for a supermarket produce-department operations app: triage, dispositions, expiry and markdown lists, shrink reports and a demo store.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test",
+    "coverage": "node --test --experimental-test-coverage",
+    "demo": "node scripts/demo.js"
+  },
+  "license": "UNLICENSED"
+}

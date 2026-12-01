@@ -1,0 +1,409 @@
+/**
+ * Deterministic triage for a new floor report: priority and SLA, who gets it,
+ * possible duplicates, money at risk, a recommendation, and plain-English
+ * reasons that can be posted as a comment as-is.
+ */
+
+import { fastMover, formatNumber, formatQty, formatRate, getProduct } from './catalog.js';
+import { GRADES, recommendDisposition } from './disposition.js';
+import { stockOnHand } from './expiry.js';
+import { formatCents, roundCents } from './money.js';
+import { coveredZoneIds, onShift, shiftLabel } from './roster.js';
+import { getSettings, nextDeliveryAt, storeTimeZone, tradingMinutesBetween } from './store.js';
+import { addMinutes, formatLocal, inWeeklyWindow, minutesBetween, toDate } from './time.js';
+import { getZone, zoneName } from './zones.js';
+
+/**
+ * @typedef {import('./catalog.js').Product} Product
+ * @typedef {import('./zones.js').Zone} Zone
+ * @typedef {import('./roster.js').StaffMember} StaffMember
+ * @typedef {import('./roster.js').Shift} Shift
+ * @typedef {import('./store.js').Store} Store
+ * @typedef {import('./store.js').Settings} Settings
+ * @typedef {import('./expiry.js').Batch} Batch
+ *
+ * @typedef {'P1'|'P2'|'P3'|'P4'} Priority
+ * @typedef {'damaged'|'gap'|'price'|'hazard'} ReportType
+ *
+ * @typedef {object} Report
+ * @property {string} id
+ * @property {ReportType} type
+ * @property {string} zoneId
+ * @property {string} [productId] damaged, gap, price
+ * @property {number} [qty] damaged: quantity in the product's unit
+ * @property {'A'|'B'|'C'} [grade] damaged
+ * @property {string} [photo] damaged, optional
+ * @property {number} [facingsEmpty] gap, optional
+ * @property {'missing'|'wrong_price'|'wrong_product'} [issue] price
+ * @property {'spill'|'wet_floor'|'broken_crate'|'other'} [kind] hazard
+ * @property {string} createdAt ISO instant
+ * @property {'open'|'waiting'|'done'} [status] waiting = gap out of stock until delivery
+ * @property {string|null} [assigneeId]
+ * @property {string} [dueAt]
+ * @property {string} [expectedDeliveryAt] waiting gaps
+ *
+ * @typedef {object} TriageContext
+ * @property {Product[]} products
+ * @property {Zone[]} zones
+ * @property {StaffMember[]} [staff]
+ * @property {Shift[]} [shifts]
+ * @property {Report[]} [openReports] reports not yet done (open or waiting)
+ * @property {Batch[]} [batches] stock on hand; lets a gap tell restock from out-of-stock
+ * @property {Date|string|number} now moment of triage, normally the report's creation time
+ * @property {Partial<Store>} [store]
+ *
+ * @typedef {object} TriageResult
+ * @property {Priority} priority
+ * @property {number} slaMinutes
+ * @property {string} dueAt
+ * @property {{staffId: string, name: string}|null} assignee
+ * @property {string|null} duplicateOf
+ * @property {string[]} relatedIds
+ * @property {number} atRiskCents
+ * @property {'cost'|'lost_sales'|null} atRiskKind
+ * @property {object|null} recommendation
+ * @property {string[]} reasons
+ */
+
+export const REPORT_TYPES = Object.freeze(['damaged', 'gap', 'price', 'hazard']);
+export const PRICE_ISSUES = Object.freeze(['missing', 'wrong_price', 'wrong_product']);
+export const HAZARD_KINDS = Object.freeze(['spill', 'wet_floor', 'broken_crate', 'other']);
+export const PRIORITIES = Object.freeze(['P1', 'P2', 'P3', 'P4']);
+
+const GRADE_TEXT = { A: 'Grade A (cosmetic)', B: 'Grade B (soft/near date)', C: 'Grade C (mould/leaking)' };
+const HAZARD_TEXT = { spill: 'spill', wet_floor: 'wet floor', broken_crate: 'broken crate', other: 'other hazard' };
+const ISSUE_TEXT = { missing: 'missing label', wrong_price: 'wrong price', wrong_product: 'label for the wrong product' };
+
+/** @param {string} a @param {string} b */
+const byString = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Problems with a report's fields (empty when valid).
+ * @param {Partial<Report>} report
+ * @param {{products: Product[], zones: Zone[]}} ctx
+ */
+export function validateReport(report, { products, zones }) {
+  const errors = [];
+  if (!report || typeof report !== 'object') return ['report must be an object'];
+  if (!REPORT_TYPES.includes(/** @type {string} */ (report.type))) errors.push(`unknown type ${report.type}`);
+  if (!report.zoneId || !getZone(zones, report.zoneId)) errors.push(`unknown zone ${report.zoneId}`);
+  if (report.type === 'damaged' || report.type === 'gap' || report.type === 'price') {
+    if (!report.productId || !getProduct(products, report.productId)) errors.push(`unknown product ${report.productId}`);
+  }
+  if (report.type === 'damaged') {
+    if (!(typeof report.qty === 'number' && Number.isFinite(report.qty) && report.qty > 0)) errors.push('qty must be a positive number');
+    if (!GRADES.includes(/** @type {string} */ (report.grade))) errors.push(`grade must be A, B or C`);
+  }
+  if (report.type === 'gap' && report.facingsEmpty !== undefined) {
+    if (!(Number.isInteger(report.facingsEmpty) && report.facingsEmpty > 0)) errors.push('facingsEmpty must be a positive integer');
+  }
+  if (report.type === 'price' && !PRICE_ISSUES.includes(/** @type {string} */ (report.issue))) errors.push(`unknown price issue ${report.issue}`);
+  if (report.type === 'hazard' && !HAZARD_KINDS.includes(/** @type {string} */ (report.kind))) errors.push(`unknown hazard kind ${report.kind}`);
+  return errors;
+}
+
+/**
+ * One step more urgent, never above `cap`.
+ * @param {Priority} priority
+ * @param {Priority} cap
+ * @returns {Priority}
+ */
+export function bumpPriority(priority, cap) {
+  const index = PRIORITIES.indexOf(priority);
+  return /** @type {Priority} */ (PRIORITIES[Math.max(PRIORITIES.indexOf(cap), index - 1)]);
+}
+
+/**
+ * The peak trading window running at `now`, or null.
+ * @param {Date|string|number} now
+ * @param {Partial<Store>} store
+ */
+export function activePeakWindow(now, store) {
+  const tz = storeTimeZone(store);
+  return getSettings(store).peakWindows.find((w) => inWeeklyWindow(w, now, tz)) ?? null;
+}
+
+/** Report still needs action (status open). Waiting gaps are parked. */
+export function isOpen(report) {
+  return (report.status ?? 'open') === 'open';
+}
+
+/** Report is not finished yet (open or waiting for delivery). */
+export function isUnresolved(report) {
+  return report.status !== 'done';
+}
+
+/**
+ * Past its due time and still open. Waiting gaps (out until delivery) and
+ * finished reports never count as SLA breaches.
+ * @param {Report} report
+ * @param {Date|string|number} now
+ */
+export function isOverdue(report, now) {
+  return isOpen(report) && Boolean(report.dueAt) && toDate(now).getTime() > toDate(/** @type {string} */ (report.dueAt)).getTime();
+}
+
+/**
+ * Possible duplicates and related reports among the unresolved ones.
+ * Duplicate: same type and zone, same product (hazards compare zone only),
+ * created within the type's window - or a gap already waiting for delivery.
+ * Related: same zone and product, different type. Suggestions only.
+ * @param {Report} report
+ * @param {Report[]} openReports
+ * @param {Date|string|number} now
+ * @param {Settings} settings
+ */
+export function findDuplicates(report, openReports, now, settings) {
+  const at = toDate(now).getTime();
+  const windowMinutes = settings.duplicateWindowMinutes[report.type];
+  const sameProduct = (r) => report.type === 'hazard' || !report.productId || r.productId === report.productId;
+  const candidates = openReports.filter((r) => r.id !== report.id && isUnresolved(r) && r.zoneId === report.zoneId);
+  const chronological = (a, b) => toDate(a.createdAt).getTime() - toDate(b.createdAt).getTime() || byString(a.id, b.id);
+  const duplicates = candidates
+    .filter((r) => {
+      if (r.type !== report.type || !sameProduct(r)) return false;
+      const age = (at - toDate(r.createdAt).getTime()) / 60_000;
+      if (age < 0) return false;
+      if (age <= windowMinutes) return true;
+      return r.status === 'waiting' && Boolean(r.expectedDeliveryAt) && at < toDate(/** @type {string} */ (r.expectedDeliveryAt)).getTime();
+    })
+    .sort(chronological);
+  const related = report.productId
+    ? candidates.filter((r) => r.type !== report.type && r.productId === report.productId).sort(chronological)
+    : [];
+  const first = duplicates[0] ?? null;
+  return {
+    duplicateOf: first ? first.id : null,
+    duplicateAgeMinutes: first ? Math.round((at - toDate(first.createdAt).getTime()) / 60_000) : null,
+    duplicateWaiting: first ? first.status === 'waiting' : false,
+    related,
+  };
+}
+
+/** @param {string} name */
+const firstName = (name) => name.split(' ')[0];
+/** @param {number} n */
+const items = (n) => `${n} open item${n === 1 ? '' : 's'}`;
+
+/**
+ * Pick an assignee: on shift and covering the zone, fewest open items, ties by
+ * staff id. Otherwise the lead on shift; otherwise whoever is on shift;
+ * otherwise nobody (it waits for the opening shift).
+ * @param {{zoneId: string, zones: Zone[], staff: StaffMember[], shifts: Shift[], openReports: Report[], now: Date|string|number, store: Partial<Store>, excludeId?: string}} args
+ * @returns {{assignee: {staffId: string, name: string}|null, tier: 'zone'|'lead'|'anyone'|'none', reason: string}}
+ */
+export function chooseAssignee({ zoneId, zones, staff, shifts, openReports, now, store, excludeId }) {
+  const active = onShift({ staff, shifts, now, timeZone: storeTimeZone(store) });
+  if (active.length === 0) {
+    return { assignee: null, tier: 'none', reason: 'Unassigned: nobody on shift, waits for the opening shift' };
+  }
+  const openCount = (id) => openReports.filter((r) => r.id !== excludeId && isOpen(r) && r.assigneeId === id).length;
+  const pick = (list) =>
+    list
+      .map((entry) => ({ ...entry, open: openCount(entry.member.id) }))
+      .sort((a, b) => a.open - b.open || byString(a.member.id, b.member.id))[0];
+  const zone = zoneName(zones, zoneId);
+  const covering = active.filter((e) => coveredZoneIds(e.member, e.shift).includes(zoneId));
+  if (covering.length > 0) {
+    const e = pick(covering);
+    return {
+      assignee: { staffId: e.member.id, name: e.member.name },
+      tier: 'zone',
+      reason: `Assigned to ${firstName(e.member.name)}: on shift ${shiftLabel(e.shift)}, covers ${zone}, ${items(e.open)}`,
+    };
+  }
+  const leads = active.filter((e) => e.member.role === 'lead');
+  if (leads.length > 0) {
+    const e = pick(leads);
+    return {
+      assignee: { staffId: e.member.id, name: e.member.name },
+      tier: 'lead',
+      reason: `Assigned to ${firstName(e.member.name)} (lead): nobody on shift covers ${zone}; on shift ${shiftLabel(e.shift)}, ${items(e.open)}`,
+    };
+  }
+  const e = pick(active);
+  return {
+    assignee: { staffId: e.member.id, name: e.member.name },
+    tier: 'anyone',
+    reason: `Assigned to ${firstName(e.member.name)}: no one covering ${zone} and no lead on shift; on shift ${shiftLabel(e.shift)}, ${items(e.open)}`,
+  };
+}
+
+/**
+ * How a gap will be closed and what it costs in lost sales.
+ * With no stock left from today's delivery it is out until the next delivery
+ * and sales are lost for every trading hour until then.
+ * @param {{product: Product, products: Product[], batches?: Batch[], now: Date|string|number, store: Partial<Store>, slaMinutes: number}} args
+ */
+export function planGap({ product, products, batches, now, store, slaMinutes }) {
+  const settings = getSettings(store);
+  const perHour = formatRate(product.hourlyUnits, product.unit, 'h');
+  const price = formatCents(product.sellCents);
+  if (batches) {
+    const onHand = stockOnHand({ productId: product.id, batches, products, now, store });
+    if (onHand <= 0) {
+      const delivery = nextDeliveryAt(now, store);
+      const hours = tradingMinutesBetween(now, delivery, store) / 60;
+      const atRiskCents = roundCents(product.hourlyUnits * product.sellCents * hours);
+      return {
+        recommendation: { action: 'out_until_delivery', onHandQty: 0, nextDeliveryAt: delivery.toISOString() },
+        atRiskCents,
+        reasons: [
+          `Nothing left from today's delivery → re-face with neighbouring lines and add to next order; out until ${formatLocal(delivery, storeTimeZone(store))}`,
+          `Lost sales: ~${formatCents(atRiskCents)} until the delivery (${perHour} × ${price} × ${formatNumber(Math.round(hours * 10) / 10)} trading h)`,
+        ],
+      };
+    }
+    const hours = Math.max(settings.gapMinLostHours, slaMinutes / 60);
+    const atRiskCents = roundCents(product.hourlyUnits * product.sellCents * hours);
+    return {
+      recommendation: { action: 'restock', onHandQty: onHand },
+      atRiskCents,
+      reasons: [
+        `Restock from today's delivery (${formatQty(onHand, product.unit)} on hand)`,
+        `Lost sales: ~${formatCents(atRiskCents)} while empty (${perHour} × ${price} × ${formatNumber(hours)} h)`,
+      ],
+    };
+  }
+  const hours = Math.max(settings.gapMinLostHours, slaMinutes / 60);
+  const atRiskCents = roundCents(product.hourlyUnits * product.sellCents * hours);
+  return {
+    recommendation: { action: 'restock', onHandQty: null },
+    atRiskCents,
+    reasons: [`Lost sales: ~${formatCents(atRiskCents)} while empty (${perHour} × ${price} × ${formatNumber(hours)} h)`],
+  };
+}
+
+/**
+ * Triage a new report.
+ * @param {Report} report
+ * @param {TriageContext} ctx
+ * @returns {TriageResult}
+ */
+export function triage(report, ctx) {
+  const { products, zones, staff = [], shifts = [], openReports = [], batches, store = {} } = ctx;
+  const errors = validateReport(report, { products, zones });
+  if (errors.length > 0) throw new TypeError(`Invalid report: ${errors.join('; ')}`);
+  const now = toDate(ctx.now);
+  const settings = getSettings(store);
+  const product = report.productId ? getProduct(products, report.productId) : undefined;
+  const zone = zoneName(zones, report.zoneId);
+  /** @type {string[]} */
+  const reasons = [];
+  /** @type {Priority} */
+  let priority;
+  let slaMinutes;
+  let atRiskCents = 0;
+  /** @type {'cost'|'lost_sales'|null} */
+  let atRiskKind = null;
+  /** @type {object|null} */
+  let recommendation = null;
+  /** @type {string[]} */
+  let tail = [];
+
+  if (report.type === 'hazard') {
+    priority = 'P1';
+    slaMinutes = settings.slaMinutes.P1;
+    reasons.push(`Hazard (${HAZARD_TEXT[/** @type {string} */ (report.kind)]}) → P1: safety first, respond within ${slaMinutes} min`);
+  } else if (report.type === 'damaged') {
+    const p = /** @type {Product} */ (product);
+    const qty = /** @type {number} */ (report.qty);
+    const grade = /** @type {'A'|'B'|'C'} */ (report.grade);
+    atRiskCents = roundCents(qty * p.costCents);
+    atRiskKind = 'cost';
+    if (grade === 'C') {
+      priority = 'P2';
+      reasons.push(`${GRADE_TEXT.C} → P2: spreads to neighbouring stock`);
+    } else if (atRiskCents >= settings.damagedAtRiskP2Cents) {
+      priority = 'P2';
+      reasons.push(`${GRADE_TEXT[grade]}, ${formatCents(atRiskCents)} at cost (≥ ${formatCents(settings.damagedAtRiskP2Cents)}) → P2`);
+    } else {
+      priority = 'P3';
+      reasons.push(`${GRADE_TEXT[grade]} → P3`);
+    }
+    slaMinutes = settings.slaMinutes[priority];
+    reasons.push(`At risk: ${formatCents(atRiskCents)} at cost (${formatQty(qty, p.unit)} × ${formatCents(p.costCents)})`);
+    const rec = recommendDisposition({ product: p, qty, grade, store });
+    recommendation = {
+      action: rec.action,
+      key: rec.key,
+      discountPct: rec.discountPct,
+      bags: rec.bags,
+      bagPriceCents: rec.bagPriceCents,
+      recoveredCents: rec.recoveredCents,
+      shrinkCents: rec.shrinkCents,
+      marginGivenUpCents: rec.marginGivenUpCents,
+    };
+    tail = [rec.reason];
+  } else if (report.type === 'gap') {
+    const p = /** @type {Product} */ (product);
+    const fm = fastMover(p, products, settings);
+    const perHour = formatRate(p.hourlyUnits, p.unit, 'h');
+    if (fm.byRank) {
+      priority = 'P2';
+      reasons.push(`Top seller (#${fm.rank} by units per hour, ${perHour}) → P2`);
+    } else if (fm.byThreshold) {
+      priority = 'P2';
+      reasons.push(`Sells ${perHour} (≥ ${formatNumber(settings.fastMoverHourlyUnits)}/h) → P2`);
+    } else {
+      priority = 'P3';
+      reasons.push(`Regular seller (${perHour}) → P3`);
+    }
+    const peak = activePeakWindow(now, store);
+    if (peak) {
+      const bumped = bumpPriority(priority, 'P2');
+      reasons.push(
+        bumped === priority
+          ? `Peak trading ${peak.start}–${peak.end}: stays ${priority} (gaps cap at P2; P1 is for hazards)`
+          : `Peak trading ${peak.start}–${peak.end} → bumped ${priority} to ${bumped}`,
+      );
+      priority = bumped;
+    }
+    if (report.facingsEmpty) reasons.push(`${report.facingsEmpty} facing${report.facingsEmpty === 1 ? '' : 's'} empty`);
+    slaMinutes = settings.slaMinutes[priority];
+    const plan = planGap({ product: p, products, batches, now, store, slaMinutes });
+    atRiskCents = plan.atRiskCents;
+    atRiskKind = 'lost_sales';
+    recommendation = plan.recommendation;
+    reasons.push(...plan.reasons);
+  } else {
+    priority = 'P3';
+    slaMinutes = settings.priceSlaMinutes;
+    reasons.push(`Price label (${ISSUE_TEXT[/** @type {string} */ (report.issue)]}) → P3: fix within ${slaMinutes} min`);
+    recommendation = { action: 'reprint_label' };
+  }
+
+  const dup = findDuplicates(report, openReports, now, settings);
+  if (dup.duplicateOf) {
+    reasons.push(
+      dup.duplicateWaiting
+        ? `Possible duplicate of ${dup.duplicateOf} (already out of stock until delivery); suggest merging, not merged automatically`
+        : `Possible duplicate of ${dup.duplicateOf} (same ${report.type} in ${zone}, ${dup.duplicateAgeMinutes} min ago); suggest merging, not merged automatically`,
+    );
+  }
+  if (dup.related.length > 0) {
+    reasons.push(`Related open items for this product in ${zone}: ${dup.related.map((r) => `${r.id} (${r.type})`).join(', ')}`);
+  }
+
+  const who = chooseAssignee({ zoneId: report.zoneId, zones, staff, shifts, openReports, now, store, excludeId: report.id });
+  reasons.push(who.reason);
+  reasons.push(...tail);
+
+  return {
+    priority,
+    slaMinutes,
+    dueAt: addMinutes(now, slaMinutes).toISOString(),
+    assignee: who.assignee,
+    duplicateOf: dup.duplicateOf,
+    relatedIds: dup.related.map((r) => r.id),
+    atRiskCents,
+    atRiskKind,
+    recommendation,
+    reasons,
+  };
+}
+
+/** Minutes past due (0 when not overdue). */
+export function minutesOverdue(report, now) {
+  return isOverdue(report, now) ? Math.round(minutesBetween(/** @type {string} */ (report.dueAt), now)) : 0;
+}
