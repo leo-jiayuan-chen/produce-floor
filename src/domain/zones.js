@@ -59,6 +59,7 @@ export function validateZones(zones) {
   const errors = [];
   const seen = new Set();
   for (const z of zones) {
+    if (!z.id) errors.push('zone without id');
     if (seen.has(z.id)) errors.push(`zone ${z.id}: duplicate id`);
     seen.add(z.id);
     if (!z.name) errors.push(`zone ${z.id}: missing name`);

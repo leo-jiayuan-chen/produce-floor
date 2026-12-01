@@ -42,6 +42,7 @@ test('validateZones reports bad ids, kinds, rectangles and overlaps', () => {
     { id: 'z-c', name: 'C', kind: 'floor', rect: { x: 40, y: 40, w: 0, h: 5 } },
     { id: 'z-d', name: 'D', kind: 'floor', rect: { x: 'left', y: 0, w: 1, h: 1 } },
     { id: 'z-e', name: 'E', kind: 'floor', rect: { x: 5, y: 5, w: 2, h: 2 } },
+    { id: '', name: 'F', kind: 'floor', rect: { x: 70, y: 70, w: 2, h: 2 } },
   ]));
   for (const expected of [
     'zone z-leafy: duplicate id',
@@ -51,6 +52,7 @@ test('validateZones reports bad ids, kinds, rectangles and overlaps', () => {
     'zone z-c: rect must have positive size',
     'zone z-d: rect needs numeric x, y, w, h',
     'zones z-leafy and z-e overlap',
+    'zone without id',
   ]) {
     assert.ok(errors.includes(expected), `missing error: ${expected}\n${errors.join('\n')}`);
   }

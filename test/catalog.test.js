@@ -53,7 +53,13 @@ test('fastMover: top N by rank, or exactly at the hourly threshold', () => {
   const topTwo = fastMover(products[2], products, { fastMoverTopN: 2, fastMoverHourlyUnits: 100 });
   assert.equal(topTwo.byRank, true);
   const unknown = fastMover({ ...products[4], id: 'other' }, products, settings);
-  assert.equal(unknown.rank, products.length + 1);
+  assert.equal(unknown.rank, Infinity);
+});
+
+test('fastMover: in a catalog no bigger than N nothing is fast by rank; an unknown product never is', () => {
+  const settings = { fastMoverTopN: 10, fastMoverHourlyUnits: 100 };
+  assert.deepEqual(fastMover(products[4], products, settings), { isFast: false, rank: 5, byRank: false, byThreshold: false });
+  assert.deepEqual(fastMover(products[0], [], settings), { isFast: false, rank: Infinity, byRank: false, byThreshold: false });
 });
 
 test('dailyUnits multiplies by trading hours', () => {
@@ -70,6 +76,8 @@ test('formatNumber, formatQty and formatRate', () => {
   assert.equal(formatQty(3, 'punnet'), '3 punnets');
   assert.equal(formatQty(1, 'bag'), '1 bag');
   assert.equal(formatQty(4, 'each'), '4');
+  assert.equal(formatQty(1.004, 'punnet'), '1 punnet'); // shown as 1, so singular
+  assert.equal(formatQty(0.999, 'bunch'), '1 bunch');
   assert.equal(formatRate(18, 'kg', 'h'), '18 kg/h');
   assert.equal(formatRate(10, 'each', 'h'), '10/h');
   assert.equal(formatRate(7.21, 'bunch', 'day'), '7.21 bunches/day');
@@ -92,6 +100,9 @@ test('validateCatalog reports each kind of problem', () => {
     { ...products[1], id: 'f', zoneId: 'z-moon' },
     { ...products[1], id: 'g', shelfLifeDays: 0, hourlyUnits: 0, name: '' },
     { ...products[1], id: '' },
+    { ...products[1], id: 'h', hourlyUnits: Infinity, avgUnitKg: Infinity },
+    { ...products[1], id: 'i', valueBagUnits: -2 },
+    { ...products[1], id: 'j', valueBagUnits: 1.5 },
   ];
   const errors = validateCatalog(/** @type {any} */ (bad), zones);
   for (const expected of [
@@ -103,7 +114,11 @@ test('validateCatalog reports each kind of problem', () => {
     'product e: markdownEarly must be boolean',
     'product f: unknown zone z-moon',
     'product g: shelfLifeDays must be a positive integer',
-    'product g: hourlyUnits must be positive',
+    'product g: hourlyUnits must be a positive number',
+    'product h: hourlyUnits must be a positive number',
+    'product h: avgUnitKg required for unit each',
+    'product i: valueBagUnits must be a positive integer',
+    'product j: valueBagUnits must be a positive integer',
     'product g: missing name',
     'product without id',
   ]) {

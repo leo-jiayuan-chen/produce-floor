@@ -70,8 +70,9 @@ export function hourlyRanking(products) {
  * @param {{fastMoverTopN: number, fastMoverHourlyUnits: number}} settings
  */
 export function fastMover(product, products, settings) {
-  const rank = hourlyRanking(products).get(product.id) ?? products.length + 1;
-  const byRank = rank <= settings.fastMoverTopN;
+  const rank = hourlyRanking(products).get(product.id) ?? Infinity;
+  // In a catalog of N lines or fewer "top N" would be everything.
+  const byRank = products.length > settings.fastMoverTopN && rank <= settings.fastMoverTopN;
   const byThreshold = product.hourlyUnits >= settings.fastMoverHourlyUnits;
   return { isFast: byRank || byThreshold, rank, byRank, byThreshold };
 }
@@ -97,7 +98,7 @@ export function formatQty(qty, unit) {
   if (unit === 'kg') return `${n} kg`;
   if (unit === 'each') return n;
   const plural = unit === 'bunch' ? 'bunches' : `${unit}s`;
-  return `${n} ${qty === 1 ? unit : plural}`;
+  return `${n} ${n === '1' ? unit : plural}`;
 }
 
 /** Rate phrase: "18 kg/h", "12 punnets/day", "10/h". */
@@ -127,9 +128,12 @@ export function validateCatalog(products, zones) {
       errors.push(`${where}: sells at or below cost`);
     }
     if (!Number.isInteger(p.shelfLifeDays) || p.shelfLifeDays < 1) errors.push(`${where}: shelfLifeDays must be a positive integer`);
-    if (!(typeof p.hourlyUnits === 'number' && p.hourlyUnits > 0)) errors.push(`${where}: hourlyUnits must be positive`);
-    if (p.unit !== 'kg' && !(typeof p.avgUnitKg === 'number' && p.avgUnitKg > 0)) {
+    if (!(Number.isFinite(p.hourlyUnits) && p.hourlyUnits > 0)) errors.push(`${where}: hourlyUnits must be a positive number`);
+    if (p.unit !== 'kg' && !(Number.isFinite(p.avgUnitKg) && p.avgUnitKg > 0)) {
       errors.push(`${where}: avgUnitKg required for unit ${p.unit}`);
+    }
+    if (p.valueBagUnits !== undefined && !(Number.isInteger(p.valueBagUnits) && p.valueBagUnits > 0)) {
+      errors.push(`${where}: valueBagUnits must be a positive integer`);
     }
     if (typeof p.markdownEarly !== 'boolean') errors.push(`${where}: markdownEarly must be boolean`);
     if (zoneIds && !zoneIds.has(p.zoneId)) errors.push(`${where}: unknown zone ${p.zoneId}`);
