@@ -57,6 +57,21 @@ test('the recommended option comes first for graded damage', () => {
   assert.ok(!keys.includes('dump'));
 });
 
+test('a suspected duplicate closes as a duplicate first, with no second write-off', () => {
+  const s = state();
+  const straw = s.samples.find((r) => r.productId === 'strawberry');
+  const dup = { ...straw, id: 'R-9001', duplicateOf: straw.id };
+  s.reports.push(dup);
+  assert.deepEqual(reportDecisions(s, dup).map((d) => d.key), ['duplicate', 'dump']);
+  const out = decideReport(s, { ref: 'R-9001', by: 'S01', at: NOW, ledgerId: 'L-T9' });
+  assert.equal(out.report.status, 'done');
+  assert.equal(out.report.resolution, 'duplicate');
+  assert.equal(out.ledgerEntry, null);
+  // Once the original is closed, the duplicate's own actions come first.
+  const closed = { ...s, reports: s.reports.map((r) => (r.id === straw.id ? { ...r, status: 'done', resolvedAt: NOW } : r)) };
+  assert.deepEqual(reportDecisions(closed, dup).map((d) => d.key), ['dump', 'duplicate']);
+});
+
 test('a gap can be parked until the delivery and later restocked', () => {
   const s = state();
   const gap = s.samples.find((r) => r.type === 'gap');

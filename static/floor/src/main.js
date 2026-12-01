@@ -138,8 +138,8 @@ function renderHeader() {
   $('#storeNow').textContent = D.store.now;
   document.title = `${APP_NAME} · Produce floor`;
   const open = D.items.filter((i) => i.status === 'open');
-  const damaged = sum(D.items.filter((i) => i.type === 'damaged'), (i) => i.cents);
-  const lost = sum(D.items.filter((i) => i.type === 'gap'), (i) => i.cents);
+  const damaged = sum(D.items.filter((i) => i.type === 'damaged'), (i) => i.counted);
+  const lost = sum(D.items.filter((i) => i.type === 'gap'), (i) => i.counted);
   const md = sum(D.markdown, (m) => m.cents);
   const count = (n) => open.filter((i) => Math.min(i.n, 3) === n).length;
   const over = open.filter((i) => i.due.s === 'over');
@@ -153,7 +153,7 @@ function renderHeader() {
 }
 
 function renderAlerts() {
-  $('#alerts').innerHTML = D.items.filter((i) => i.n === 1 && i.status === 'open').map((i) => `
+  $('#alerts').innerHTML = D.items.filter((i) => i.n === 1 && i.status === 'open' && !i.duplicateOf).map((i) => `
     <div class="alert" role="alert">
       ${icon('i-p1', 'big')}
       <div class="alert-t"><b>P1 ${TYPE[i.type].label} · ${esc(itemTitle(i))}</b><span>${esc(ZONE(i.zone).name)}${i.note ? ` · ${esc(i.note)}` : ''}</span></div>
@@ -236,7 +236,7 @@ function itemRow(i) {
       <div class="it-type">${icon(TYPE[i.type].icon)}${TYPE[i.type].label}${key}</div>
       <div class="it-p">${esc(itemTitle(i))}</div>
       <div class="it-d">${esc(itemDetail(i))}</div>
-      <div class="it-f">${who(i.who)}${dueChip(i.due)}</div>
+      <div class="it-f">${who(i.who)}${dueChip(i.due)}${i.duplicateOf ? `<span class="due dup">Possible duplicate of ${esc(i.duplicateOf)}</span>` : ''}</div>
     </div>
     <div class="it-r">${amount}</div>
     <div class="it-acts">${decisionButtons(i.decisions, `data-act="decide" data-ref="${esc(i.key)}"`)}</div>

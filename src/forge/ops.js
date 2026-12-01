@@ -17,6 +17,7 @@ export const DECISION_LABELS = Object.freeze({
   value_bag: 'Value bag',
   juicing: 'Juicing bag',
   dump: 'Dump',
+  duplicate: 'Close as duplicate',
 });
 
 const HAZARD_ACTION = { wet_floor: 'Mop + sign', spill: 'Mop + sign', broken_crate: 'Clear + sign', other: 'Make safe' };
@@ -29,11 +30,21 @@ export function findReport(state, ref) {
 }
 
 /**
- * The decisions a report can take right now, recommended first.
+ * The decisions a report can take right now, recommended first. A suspected
+ * duplicate can also be closed as one, which books nothing; that comes first
+ * while the original is still open.
  * @returns {{key: string, label: string}[]}
  */
 export function reportDecisions(state, report) {
   if (!report || !isUnresolved(report)) return [];
+  const own = ownDecisions(state, report);
+  if (!report.duplicateOf) return own;
+  const close = { key: 'duplicate', label: DECISION_LABELS.duplicate };
+  const original = state.reports.find((r) => r.id === report.duplicateOf);
+  return original && isUnresolved(original) ? [close, ...own] : [...own, close];
+}
+
+function ownDecisions(state, report) {
   if (report.type === 'hazard') return [{ key: 'done', label: HAZARD_ACTION[report.kind] ?? 'Make safe' }];
   if (report.type === 'price') return [{ key: 'done', label: 'Reprint tag' }];
   if (report.type === 'gap') {
@@ -90,7 +101,9 @@ export function decideReport(state, { ref, decision, by, at, ledgerId }) {
   const when = toIso(at);
   let ledgerEntry = null;
   let next;
-  if (report.type === 'gap') {
+  if (chosen.key === 'duplicate') {
+    next = { ...report, status: 'done', resolvedAt: when, resolvedBy: by, resolution: 'duplicate' };
+  } else if (report.type === 'gap') {
     const product = state.products.find((p) => p.id === report.productId);
     next = { ...report, ...resolveGap({ report, outcome: /** @type {any} */ (chosen.key), at: when, by, product, store: state.store }) };
   } else if (report.type === 'damaged') {

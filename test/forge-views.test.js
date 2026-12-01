@@ -83,6 +83,36 @@ test('zone status shows items with their next step; an unknown zone asks back', 
   assert.equal(ask.zones.length, s.zones.length);
 });
 
+test('a suspected duplicate stays on the map, tagged, without counting its stock twice', () => {
+  const s = state();
+  const straw = s.reports.find((r) => r.productId === 'strawberry' && r.source === 'demo');
+  const before = floorView(s, { now: NOW });
+  const withDup = { ...s, reports: [...s.reports, { ...straw, id: 'R-9001', createdAt: NOW, duplicateOf: straw.id }] };
+  const f = floorView(withDup, { now: NOW });
+  assert.equal(f.items.find((i) => i.id === 'R-9001').duplicateOf, straw.id);
+  assert.equal(f.kpis.open, before.kpis.open + 1);
+  assert.equal(f.kpis.atRisk.cents, before.kpis.atRisk.cents);
+  const berries = (v) => v.zones.find((z) => z.id === 'z-berries');
+  assert.equal(berries(f).cents, berries(before).cents);
+  const z = zoneView(withDup, { now: NOW, zone: 'berries' });
+  assert.equal(z.atRisk.cents, zoneView(s, { now: NOW, zone: 'berries' }).atRisk.cents);
+  assert.equal(z.items.find((i) => i.ref === 'R-9001').possibleDuplicateOf, straw.id);
+  const h = handoverView(withDup, { now: NOW });
+  assert.ok(h.openByZone.some((g) => g.items.some((t) => t.startsWith('R-9001') && t.includes(`possible duplicate of ${straw.id}`))));
+});
+
+test('quantities on their own carry the unit, also for products sold each', () => {
+  const base = state();
+  // Six heads of cos lettuce delivered four days ago: last day on the shelf.
+  const s = { ...base, batches: [...base.batches, { batchId: 'B-T-cos', productId: 'cos', qty: 6, receivedAt: '2026-11-27T19:00:00.000Z' }] };
+  const f = floorView(s, { now: NOW });
+  const unit = (id) => s.products.find((p) => p.id === id).unit;
+  const each = f.markdown.filter((m) => unit(m.product) === 'each');
+  assert.ok(each.length > 0, 'the demo list has a line sold each');
+  for (const m of each) assert.match(m.qty, /^\d+(\.\d+)? each$/, m.productName);
+  for (const m of markdownView(s, { now: NOW }).items) assert.match(m.qty, /[a-z]$/, m.product);
+});
+
 test('the floor payload covers every zone and drops finished work', () => {
   const s = state();
   const f = floorView(s, { now: NOW });

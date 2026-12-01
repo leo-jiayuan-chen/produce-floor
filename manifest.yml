@@ -163,7 +163,7 @@ modules:
           title: Decision
           type: string
           required: false
-          description: done, restock, out_until_delivery, markdown30, markdown50, value_bag, juicing or dump. Empty takes the recommended one.
+          description: done, restock, out_until_delivery, markdown30, markdown50, value_bag, juicing, dump or duplicate. Empty takes the recommended one.
   jira:globalPage:
     - key: produce-floor
       title: Produce floor

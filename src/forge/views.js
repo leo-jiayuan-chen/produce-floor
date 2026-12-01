@@ -2,7 +2,7 @@
 // loaded state. Money goes out as { text, cents } so the agent can quote the
 // text and still compare numbers.
 
-import { formatQty, getProduct } from '../domain/catalog.js';
+import { formatNumber, formatQty, getProduct } from '../domain/catalog.js';
 import { markdownList } from '../domain/expiry.js';
 import { formatCents, percentChange, sumCents } from '../domain/money.js';
 import { shiftHandover, shrinkReport } from '../domain/reports.js';
@@ -25,6 +25,16 @@ const REASON_TEXT = {
 };
 
 export const refOf = (r) => r.issueKey ?? r.id;
+/** Ref of the report this one may duplicate, or null. */
+const duplicateRef = (state, r) => {
+  if (!r.duplicateOf) return null;
+  const original = state.reports.find((x) => x.id === r.duplicateOf);
+  return original ? refOf(original) : r.duplicateOf;
+};
+/** Stock or sales at risk, counted once: a suspected duplicate adds nothing. */
+const countedCents = (r) => (r.duplicateOf ? 0 : r.atRiskCents ?? 0);
+/** A quantity on its own, with the unit even for products sold each ("6 each"). */
+const qtyText = (qty, unit) => (unit === 'each' ? `${formatNumber(qty)} each` : formatQty(qty, unit));
 const staffName = (state, id) => (id ? state.staff.find((s) => s.id === id)?.name ?? id : null);
 const zoneLabel = (state, id) => state.zones.find((z) => z.id === id)?.name ?? id;
 
@@ -47,12 +57,16 @@ export function dueState(state, r, now) {
   return { s: left <= 10 ? 'soon' : 'ok', at, left };
 }
 
-const byUrgency = (a, b) =>
-  PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority) || Date.parse(a.dueAt) - Date.parse(b.dueAt) || (refOf(a) < refOf(b) ? -1 : 1);
+const rankOf = (r) => (PRIORITIES.includes(r.priority) ? PRIORITIES.indexOf(r.priority) : PRIORITIES.length);
+const dueOf = (r) => (r.dueAt ? Date.parse(r.dueAt) : Infinity);
+const byUrgency = (a, b) => rankOf(a) - rankOf(b) || dueOf(a) - dueOf(b) || (refOf(a) < refOf(b) ? -1 : 1);
 
-/** Unresolved, non-duplicate reports, most urgent first. */
+/**
+ * Unresolved reports, most urgent first. Suspected duplicates stay in until
+ * someone closes them; callers count their money once.
+ */
 export function liveReports(state) {
-  return state.reports.filter((r) => isUnresolved(r) && !r.duplicateOf).sort(byUrgency);
+  return state.reports.filter((r) => isUnresolved(r)).sort(byUrgency);
 }
 
 function reportRow(state, r, now) {
@@ -67,6 +81,7 @@ function reportRow(state, r, now) {
     due: due.s === 'paused' ? `waiting for delivery${due.at ? ` at ${due.at}` : ''}` : due.s === 'over' ? `overdue by ${due.late} min` : `due ${due.at}`,
     assignee: staffName(state, r.assigneeId) ?? 'nobody yet',
     atRisk: r.atRiskCents > 0 ? { ...money(r.atRiskCents), kind: r.atRiskKind } : null,
+    possibleDuplicateOf: duplicateRef(state, r),
     nextStep: reportDecisions(state, r).map((d) => ({ decision: d.key, label: d.label })),
   };
 }
@@ -98,7 +113,7 @@ function markdownRow(state, item) {
     batchId: item.batchId,
     product: item.productName,
     zone: zoneLabel(state, item.zoneId),
-    qty: formatQty(item.qty, item.unit),
+    qty: qtyText(item.qty, item.unit),
     action: options[0]?.label ?? DECISION_LABELS.markdown30,
     decision: options[0]?.key ?? 'markdown30',
     why: item.reason === 'slow_seller'
@@ -192,9 +207,19 @@ export function handoverView(state, { now }) {
     openCount: h.openCount,
     overdueCount: h.overdueCount,
     doFirst: h.nextUp.map(row),
-    openByZone: h.openByZone.map((z) => ({ zone: z.zoneName, items: z.items.map((i) => `${refOf(byRef.get(i.id))} ${describeReport(state, byRef.get(i.id))} (${i.priority}${i.overdue ? `, ${i.minutesOverdue} min overdue` : ''})`) })),
+    openByZone: h.openByZone.map((z) => ({
+      zone: z.zoneName,
+      items: z.items.map((i) => {
+        const r = byRef.get(i.id);
+        const dup = duplicateRef(state, r);
+        return `${refOf(r)} ${describeReport(state, r)} (${i.priority}${i.overdue ? `, ${i.minutesOverdue} min overdue` : ''}${dup ? `, possible duplicate of ${dup}` : ''})`;
+      }),
+    })),
     waitingForDelivery: h.waiting.map((w) => ({
-      ref: refOf(byRef.get(w.id)), product: w.productName, expected: w.expectedDeliveryAt ? formatLocal(w.expectedDeliveryAt, tz) : null,
+      ref: refOf(byRef.get(w.id)),
+      product: w.productName,
+      expected: w.expectedDeliveryAt ? formatLocal(w.expectedDeliveryAt, tz) : null,
+      possibleDuplicateOf: duplicateRef(state, byRef.get(w.id)),
     })),
     doneThisShift: h.completed.map((c) => `${refOf(byRef.get(c.id) ?? c)} ${c.productName ?? HAZARD_TEXT[byRef.get(c.id)?.kind] ?? c.type} (${staffName(state, c.resolvedBy) ?? 'unknown'}, ${clockTime(c.resolvedAt, state.store)})`),
     shrinkThisShift: money(h.shrink.shrinkCents),
@@ -215,7 +240,7 @@ export function zoneView(state, { now, zone }) {
     code: zoneGeometry(z).code,
     openCount: open.length,
     overdueCount: open.filter((r) => isOverdue(r, now)).length,
-    atRisk: money(sumCents(items.map((r) => r.atRiskCents ?? 0)) + sumCents(md.map((i) => i.atRiskCents))),
+    atRisk: money(sumCents(items.map(countedCents)) + sumCents(md.map((i) => i.atRiskCents))),
     items: items.map((r) => reportRow(state, r, now)),
     nearExpiry: md.map((i) => markdownRow(state, i)),
   };
@@ -245,17 +270,19 @@ export function floorView(state, { now, config = {} }) {
       status: r.status,
       product: r.productId ?? null,
       productName: p?.name ?? null,
-      qty: r.qty != null && p ? formatQty(r.qty, p.unit) : null,
+      qty: r.qty != null && p ? qtyText(r.qty, p.unit) : null,
       grade: r.grade ?? null,
       title: describeReport(state, r),
       note: r.note ?? null,
       who: r.assigneeId ?? null,
       due,
       cents: r.atRiskCents ?? 0,
+      counted: countedCents(r),
       centsKind: r.atRiskKind ?? null,
       reasons: r.reasons ?? [],
       decisions,
-      spot: r.type === 'hazard' ? hazardSpot(geo) : null,
+      duplicateOf: duplicateRef(state, r),
+      spot: r.type === 'hazard' && !r.duplicateOf ? hazardSpot(geo) : null,
     };
   });
   const markdown = md.map((i) => ({
@@ -263,7 +290,7 @@ export function floorView(state, { now, config = {} }) {
     product: i.productId,
     productName: i.productName,
     zone: i.zoneId,
-    qty: formatQty(i.qty, i.unit),
+    qty: qtyText(i.qty, i.unit),
     reason: i.reason,
     daysRemaining: i.daysRemaining,
     daysToSell: i.daysToSell,
@@ -287,7 +314,7 @@ export function floorView(state, { now, config = {} }) {
       stock: state.products.filter((p) => p.zoneId === z.id).map((p) => p.id),
       open: open.length,
       overdue: open.filter((i) => i.due.s === 'over').length,
-      cents: sumCents(zi.map((i) => i.cents)) + sumCents(markdown.filter((m) => m.zone === z.id).map((m) => m.cents)),
+      cents: sumCents(zi.map((i) => i.counted)) + sumCents(markdown.filter((m) => m.zone === z.id).map((m) => m.cents)),
       risk: RISK_ORDER[worst],
     };
   });
@@ -300,7 +327,7 @@ export function floorView(state, { now, config = {} }) {
     store: { name: state.store.name, now: formatLocal(now, tz), clock: clockTime(now, state.store) },
     floor: FLOOR,
     kpis: {
-      atRisk: money(sumCents(items.map((i) => i.cents)) + sumCents(markdown.map((m) => m.cents))),
+      atRisk: money(sumCents(items.map((i) => i.counted)) + sumCents(markdown.map((m) => m.cents))),
       open: openItems.length,
       overdue: openItems.filter((i) => i.due.s === 'over').length,
       waiting: items.filter((i) => i.status === 'waiting').length,
