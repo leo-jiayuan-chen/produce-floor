@@ -1,8 +1,8 @@
 {
-  "name": "produce-desk",
+  "name": "produce-floor",
   "version": "0.2.0",
   "private": true,
-  "description": "Produce Desk: a Jira Service Management app for supermarket produce departments. Floor reports are triaged into priorities, dispositions and shrink reports.",
+  "description": "Produce Floor: a Jira Service Management app for supermarket produce departments. Floor reports are triaged into priorities, dispositions and shrink reports.",
   "type": "module",
   "engines": {
     "node": ">=22"

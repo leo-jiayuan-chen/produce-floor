@@ -1,7 +1,7 @@
 modules:
   rovo:agent:
-    - key: produce-desk-agent
-      name: Produce Desk
+    - key: produce-floor-agent
+      name: Produce Floor
       description: Runs the fresh produce floor with you. Markdowns, shrink, zone status and shift handovers from live floor data.
       prompt: >
         Role
@@ -90,8 +90,8 @@ modules:
           - get-zone-status
           - record-decision
   rovo:mcp:
-    - key: produce-desk-mcp
-      name: Produce Desk
+    - key: produce-floor-mcp
+      name: Produce Floor
       tools:
         - get-markdown-list
         - get-shrink-report
@@ -169,7 +169,7 @@ modules:
           description: done, restock, out_until_delivery, markdown30, markdown50, value_bag, juicing, dump or duplicate. Empty takes the recommended one.
   jira:globalPage:
     - key: produce-floor
-      title: Produce floor
+      title: Produce Floor
       layout: blank
       resource: floor-ui
       resolver:

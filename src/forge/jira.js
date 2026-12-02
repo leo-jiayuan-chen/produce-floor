@@ -4,7 +4,7 @@
 import api, { route } from '@forge/api';
 import { panelFields } from './parse.js';
 
-export const TRIAGE_PROPERTY = 'produce-desk-triage';
+export const TRIAGE_PROPERTY = 'produce-floor-triage';
 export const APP_UUID = '59b3e92b-2148-4148-80f9-745e60c6decb';
 
 export class JiraError extends Error {
@@ -58,7 +58,7 @@ export function setIssueProperty(key, propertyKey, value) {
  */
 export async function findPanelValue(key) {
   const keys = (await listIssuePropertyKeys(key)).filter((k) => k !== TRIAGE_PROPERTY);
-  const ours = keys.filter((k) => k.includes(APP_UUID) || k.includes('produce-desk'));
+  const ours = keys.filter((k) => k.includes(APP_UUID) || k.includes('produce-floor'));
   for (const k of [...ours, ...keys.filter((k) => !ours.includes(k))]) {
     const value = await getIssueProperty(key, k);
     const v = panelFields(value);

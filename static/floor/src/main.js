@@ -136,7 +136,7 @@ function renderHeader() {
   $('#appName').textContent = APP_NAME;
   $('#storeName').textContent = D.store.name;
   $('#storeNow').textContent = D.store.now;
-  document.title = `${APP_NAME} · Produce floor`;
+  document.title = `${APP_NAME} · Floor map`;
   const open = D.items.filter((i) => i.status === 'open');
   const damaged = sum(D.items.filter((i) => i.type === 'damaged'), (i) => i.counted);
   const lost = sum(D.items.filter((i) => i.type === 'gap'), (i) => i.counted);
@@ -195,7 +195,7 @@ function renderSetup() {
     <div class="su">
       <form class="su-row" data-form="create">
         <span class="su-l">New project</span>
-        <input name="name" value="Produce floor" aria-label="Project name" maxlength="80" required>
+        <input name="name" value="Produce Floor" aria-label="Project name" maxlength="80" required>
         <input name="key" value="PF" aria-label="Project key" maxlength="10" pattern="[A-Za-z][A-Za-z0-9]{1,9}" required class="su-key">
         <button type="submit" class="btn btn-primary">Set up project</button>
       </form>
