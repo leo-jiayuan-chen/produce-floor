@@ -127,6 +127,13 @@ export async function listServiceDesks(as = 'user') {
   return (out?.values ?? []).map((p) => ({ id: p.id, key: p.key, name: p.name }));
 }
 
+/** The service desk (portal) id of a service project, or null if it has none yet. */
+export async function serviceDeskIdOf(projectId, as = 'app') {
+  const out = await call('List service desks', route`/rest/servicedeskapi/servicedesk?limit=100`, { as });
+  const desk = (out?.values ?? []).find((v) => String(v.projectId) === String(projectId));
+  return desk ? String(desk.id) : null;
+}
+
 export async function myself(as = 'user') {
   return call('Read current user', route`/rest/api/3/myself`, { as });
 }

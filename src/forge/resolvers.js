@@ -3,8 +3,9 @@
 
 import * as resolverModule from '@forge/resolver';
 import { applyBatchDecision, applyReportDecision } from './decide.js';
-import { createServiceProject, getProject, listServiceDesks, myself } from './jira.js';
-import { loadCatalog, loadDemoStore, loadState, setConfig } from './storage.js';
+import { createServiceProject, getProject, listServiceDesks, myself, serviceDeskIdOf } from './jira.js';
+import { panelShows } from './panel.js';
+import { getConfig, loadCatalog, loadDemoStore, loadState, setConfig } from './storage.js';
 import { floorView } from './views.js';
 
 // @forge/resolver is CommonJS. Under "type": "module" its default import is
@@ -64,16 +65,26 @@ floor.define('createProject', safe('createProject', async ({ key, name }, ctx) =
   if (!n) return { error: 'Give the project a name' };
   const me = await myself('user');
   const created = await createServiceProject({ key: k, name: n, leadAccountId: me.accountId });
-  await setConfig({ projectId: String(created.id), projectKey: created.key ?? k, projectName: n });
+  await setConfig({ projectId: String(created.id), projectKey: created.key ?? k, projectName: n, serviceDeskId: await deskOf(created.id) });
   return floorFor(ctx.accountId);
 }));
 
 floor.define('useProject', safe('useProject', async ({ id }, ctx) => {
   if (!id) return { error: 'Pick a project' };
   const p = await getProject(id, 'user');
-  await setConfig({ projectId: String(p.id), projectKey: p.key, projectName: p.name });
+  await setConfig({ projectId: String(p.id), projectKey: p.key, projectName: p.name, serviceDeskId: await deskOf(p.id) });
   return floorFor(ctx.accountId);
 }));
+
+/** Best effort: a just-created project's service desk can take a moment to appear; the portal looks again later. */
+async function deskOf(projectId) {
+  try {
+    return await serviceDeskIdOf(projectId);
+  } catch (e) {
+    console.warn(`Service desk lookup failed: ${e.message}`);
+    return null;
+  }
+}
 
 floor.define('linkMe', safe('linkMe', async ({ staffId }, ctx) => {
   const state = await loadState();
@@ -89,8 +100,19 @@ floor.define('linkMe', safe('linkMe', async ({ staffId }, ctx) => {
 
 export const floorHandler = floor.getDefinitions();
 
-// Portal form: zones and products for the pickers. Runs for portal customers,
-// so it returns the catalog only.
+// Portal form: zones and products for the pickers, and whether the panel
+// belongs on this portal at all. Runs for portal customers, so it returns
+// the catalog only.
 const portal = new Resolver();
-portal.define('portalOptions', safe('portalOptions', async () => loadCatalog()));
+portal.define('portalOptions', safe('portalOptions', async (_p, ctx) => {
+  let config = await getConfig();
+  if (config.projectId && !config.serviceDeskId) {
+    const serviceDeskId = await deskOf(config.projectId);
+    if (serviceDeskId) config = await setConfig({ serviceDeskId });
+  }
+  const portalId = ctx.extension?.portal?.id;
+  const show = panelShows({ portalId, config });
+  console.log(`Report panel on portal ${portalId ?? '?'}: ${show ? 'shown' : 'hidden'} (project portal ${config.serviceDeskId ?? 'unknown'})`);
+  return show ? { show, ...(await loadCatalog()) } : { show };
+}));
 export const portalHandler = portal.getDefinitions();

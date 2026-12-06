@@ -162,6 +162,12 @@ $('#form').addEventListener('submit', (e) => e.preventDefault());
   try {
     const res = await invoke('portalOptions');
     if (res?.error) throw new Error(res.error);
+    // Another project's portal: stay out of its form entirely.
+    if (res?.show === false) {
+      $('#form').hidden = true;
+      view.submit({ fields: [], isValid: true }).catch(() => {});
+      return;
+    }
     catalog = { zones: res.zones ?? [], products: res.products ?? [] };
   } catch (e) {
     $('#err').textContent = `Could not load the store's zones and products: ${e?.message ?? e}`;

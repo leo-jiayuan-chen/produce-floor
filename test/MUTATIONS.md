@@ -78,6 +78,9 @@ required) and restored the original file afterwards.
 | 57 | `seed.js` | No Saturday casual | `['S09', [6], …]` → `['S09', [], …]` | on the Saturday peak a team member, not just the lead, covers each multideck | killed (1 failing) |
 | 58 | `forge/ops.js` | Acting on a part removes the whole batch | batch map → filter out the batch first | acting on a slow seller's excess marks down only that part … | killed (1 failing) |
 | 59 | `seed.js` | Lemons back in juicing bags | `{ avgUnitKg: 0.13 }` → `{ avgUnitKg: 0.13, juicing: true }` | fragile lines mark down early, juicing and value bags … | killed (1 failing) |
+| 61 | `forge/panel.js` | Panel shows on every portal after set-up | `return String(portalId) === String(config.serviceDeskId);` → `return true;` | after set-up it shows only on that project's portal | killed (1 failing) |
+| 62 | `forge/panel.js` | Panel hidden everywhere before set-up | `if (!config?.serviceDeskId) return true;` → `… return false;` | before set-up the panel shows on every portal | killed (1 failing) |
+| 63 | `forge/panel.js` | A missing portal id hides the panel | portal-id guard deleted | a portal id the context does not carry falls back to showing | killed (1 failing) |
 | 60 | `expiry.js` | Nothing left of a partly marked batch | `left: roundQty(…)` → `left: 0` | acting on a row books …; acting on a slow seller's excess …; a slow seller is marked down in part … | killed (3 failing) |
 
 Survivors from rows 24-32:
