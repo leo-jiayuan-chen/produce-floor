@@ -27,7 +27,7 @@ const REPORT = 'pd:r:';
 const LEDGER = 'pd:l:';
 const CATALOG = 'pd:catalog';
 /** Bump when the seed changes, so a site still holding the old demo store regenerates it. */
-const VERSION = 2;
+const VERSION = 3;
 
 
 /** Every value under a key prefix, following the cursor. */
