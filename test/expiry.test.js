@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   EARLY_MARKDOWN_DAYS,
   NEAR_EXPIRY_DAYS,
+  actOnMarkdownItem,
   dateRule,
   daysOnShelf,
   daysRemaining,
@@ -141,23 +142,28 @@ test('slow seller: listed only when stock on hand / daily sales is more than the
   assert.equal(over.reason, 'slow_seller');
   assert.deepEqual(over.option, { action: 'markdown', discountPct: 30 });
   assert.equal(over.daysToSell, 3.1);
-  assert.equal(over.text, '37 bunches Basil: Slow seller: 3.1 days of stock at 12 bunches/day, 3 days left → markdown 30%');
+  // Only the one bunch that will not sell in time is marked down.
+  assert.equal(over.qty, 1);
+  assert.equal(over.batchQty, 37);
+  assert.equal(over.atRiskCents, 120);
+  assert.equal(over.text, '1 bunch Basil (of 37 bunches): Slow seller: 3.1 days of stock at 12 bunches/day, 3 days left → markdown 30%');
 });
 
 test('slow seller uses the real trading hours by default', () => {
-  // 0.5/h x 101/7 h a day = 7.21 a day; 29 bunches is 4 days of stock with 3 left.
+  // 0.5/h x 101/7 h a day = 7.21 a day; 29 bunches is 4 days of stock with 3
+  // left, so 29 - 21.6 = 7.4, rounded up to 8 bunches, is marked down.
   const [item] = markdownList({ batches: [batch('b', 'basil', 29, '2026-12-15 06:00')], products, now: NOW, store });
-  assert.equal(item.text, '29 bunches Basil: Slow seller: 4 days of stock at 7.21 bunches/day, 3 days left → markdown 30%');
+  assert.equal(item.text, '8 bunches Basil (of 29 bunches): Slow seller: 4 days of stock at 7.21 bunches/day, 3 days left → markdown 30%');
 });
 
 test('slow seller is checked first-in-first-out: the oldest stock is marked down first', () => {
   // Lettuce: 12 a day. Older 30 (3 days left) sells in 2.5 days; the new 20
-  // only after 50 / 12 = 4.2 days, but it has 4. Marking the old 30 down lets
-  // the new 20 sell at full price in 1.7 days.
+  // only after 50 / 12 = 4.2 days, but it has 4. 4 days sell 48, so the 2
+  // left over are marked down, taken from the old batch.
   const batches = [batch('old', 'lettuce', 30, '2026-12-14 06:00'), batch('new', 'lettuce', 20, '2026-12-15 06:00')];
   const list = markdownList({ batches, products, now: NOW, store: alwaysOpen });
-  assert.deepEqual(list.map((i) => [i.batchId, i.reason, i.daysToSell]), [['old', 'slow_seller', 4.2]]);
-  assert.equal(list[0].text, '30 Butter Lettuce: Slow seller: 4.2 days of stock at 12/day, newest batch has 4 days left → markdown 30%');
+  assert.deepEqual(list.map((i) => [i.batchId, i.qty, i.reason, i.daysToSell]), [['old', 2, 'slow_seller', 4.2]]);
+  assert.equal(list[0].text, '2 Butter Lettuce (of 30): Slow seller: 4.2 days of stock at 12/day, newest batch has 4 days left → markdown 30%');
 });
 
 test('slow seller: exactly enough days is not slow, even when the quantities add up with float error', () => {
@@ -174,7 +180,7 @@ test('slow seller: exactly enough days is not slow, even when the quantities add
 
 test('slow seller: a batch marked down for a middle batch does not call that batch the newest', () => {
   // 10 kg a day. a: 30 kg, 4 days left; b: 25 kg, 5 left; c: today's 10 kg, 10 left.
-  // a + b is 5.5 days of stock with 5 left, so a goes; c is not the problem.
+  // a + b is 5.5 days of stock with 5 left, so 5 kg of a goes; c is not the problem.
   const x = P('x', 'Brown Onions', 'kg', 10, 10 / 24, false);
   const list = markdownList({
     batches: [batch('a', 'x', 30, '2026-12-09 06:00'), batch('b', 'x', 25, '2026-12-10 06:00'), batch('c', 'x', 10, '2026-12-15 06:00')],
@@ -183,13 +189,13 @@ test('slow seller: a batch marked down for a middle batch does not call that bat
     store: alwaysOpen,
   });
   assert.deepEqual(list.map((i) => i.batchId), ['a']);
-  assert.equal(list[0].text, '30 kg Brown Onions: Slow seller: 5.5 days of stock at 10 kg/day, a newer batch has 5 days left → markdown 30%');
+  assert.equal(list[0].text, '5 kg Brown Onions (of 30 kg): Slow seller: 5.5 days of stock at 10 kg/day, a newer batch has 5 days left → markdown 30%');
 });
 
 test('slow seller: older batches go first until the rest sells in time, and a big new batch can go too', () => {
   // Apples: 14 kg a day, 7-day life. 40 kg from 4 days ago (3 left) sells in
-  // 2.9 days; today's 65 kg pushes the shelf to 7.5 days with 7 left. Only the
-  // old 40 kg is marked down: 65 kg alone sells in 4.6 days.
+  // 2.9 days; today's 65 kg pushes the shelf to 105 kg, 7.5 days with 7 left.
+  // 7 days sell 98 kg, so 7 kg of the old batch is marked down.
   const apple = P('apple', 'Apples', 'kg', 7, 14 / 24, false);
   const two = markdownList({
     batches: [batch('a-old', 'apple', 40, '2026-12-11 06:00'), batch('a-new', 'apple', 65, '2026-12-15 06:00')],
@@ -197,16 +203,58 @@ test('slow seller: older batches go first until the rest sells in time, and a bi
     now: NOW,
     store: alwaysOpen,
   });
-  assert.deepEqual(two.map((i) => [i.batchId, i.qty, i.reason]), [['a-old', 40, 'slow_seller']]);
-  // With 120 kg delivered today even the new batch alone is too much: both go.
+  assert.deepEqual(two.map((i) => [i.batchId, i.qty, i.reason]), [['a-old', 7, 'slow_seller']]);
+  // With 120 kg delivered today even the new batch alone is too much: all of
+  // the old 40 kg goes, then 120 - 98 = 22 kg of the new batch.
   const both = markdownList({
     batches: [batch('a-old', 'apple', 40, '2026-12-11 06:00'), batch('a-new', 'apple', 120, '2026-12-15 06:00')],
     products: [apple],
     now: NOW,
     store: alwaysOpen,
   });
-  assert.deepEqual(both.map((i) => i.batchId).sort(), ['a-new', 'a-old']);
+  assert.deepEqual(both.map((i) => [i.batchId, i.qty]).sort(), [['a-new', 22], ['a-old', 40]]);
   assert.match(both.find((i) => i.batchId === 'a-new').text, /Slow seller: 8\.6 days of stock at 14 kg\/day, 7 days left/);
+});
+
+test('slow seller: a batch marked down twice over shows as one row with the total', () => {
+  // 10 kg a day, 10-day life. a: 35 kg, 4 days left. b brings the shelf to 55
+  // kg with 5 left: 5 kg of a goes. c brings it to 75 kg with 7 left: 5 kg more.
+  const x = P('x', 'Brown Onions', 'kg', 10, 10 / 24, false);
+  const list = markdownList({
+    batches: [batch('a', 'x', 35, '2026-12-09 06:00'), batch('b', 'x', 20, '2026-12-10 06:00'), batch('c', 'x', 25, '2026-12-12 06:00')],
+    products: [x],
+    now: NOW,
+    store: alwaysOpen,
+  });
+  assert.deepEqual(list.map((i) => [i.batchId, i.qty, i.batchQty]), [['a', 10, 35]]);
+  assert.equal(list[0].text, '10 kg Brown Onions (of 35 kg): Slow seller: 7.5 days of stock at 10 kg/day, newest batch has 7 days left → markdown 30%');
+});
+
+test('slow seller: a loose excess is stickered as at least a bag worth the sticker', () => {
+  // 10 kg a day, 3 days left: 30.1 kg is 0.1 kg over; the bag is 0.25 kg rounded up to 0.3 kg.
+  const x = P('x', 'Brown Onions', 'kg', 10, 10 / 24, false);
+  const [item] = markdownList({ batches: [batch('a', 'x', 30.1, '2026-12-08 06:00')], products: [x], now: NOW, store: alwaysOpen });
+  assert.equal(item.qty, 0.3);
+  assert.deepEqual(item.option, { action: 'markdown', discountPct: 30 });
+  // 1.24 kg over is stickered as 1.3 kg.
+  const [more] = markdownList({ batches: [batch('a', 'x', 31.24, '2026-12-08 06:00')], products: [x], now: NOW, store: alwaysOpen });
+  assert.equal(more.qty, 1.3);
+});
+
+test("acting on a row books the row's stock and leaves the rest of the batch", () => {
+  // Basil 12 a day, 3 days left: 40 bunches, 4 marked down.
+  const [part] = markdownList({ batches: [batch('b', 'basil', 40, '2026-12-15 06:00')], products, now: NOW, store: alwaysOpen });
+  assert.equal(part.qty, 4);
+  const acted = actOnMarkdownItem({ item: part, product: basil, id: 'L1', decidedBy: 'S01', decidedAt: NOW, store: alwaysOpen });
+  assert.equal(acted.ledgerEntry.qty, 4);
+  assert.equal(acted.ledgerEntry.batchId, 'b');
+  assert.equal(acted.ledgerEntry.reason, 'slow_seller');
+  assert.equal(acted.left, 36);
+  // A whole batch leaves nothing; another allowed option can be chosen.
+  const [whole] = markdownList({ batches: [batch('s', 'spinach', 6, '2026-12-13 06:00')], products, now: NOW, store });
+  const out = actOnMarkdownItem({ item: whole, product: spinach, option: { action: 'markdown', discountPct: 30 }, id: 'L2', decidedBy: 'S01', decidedAt: NOW, store });
+  assert.equal(out.left, 0);
+  assert.equal(out.ledgerEntry.discountPct, 30);
 });
 
 test('slow seller: days of stock shown are always more than the days left', () => {

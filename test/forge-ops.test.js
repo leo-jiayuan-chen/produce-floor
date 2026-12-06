@@ -121,6 +121,21 @@ test('acting on a markdown batch writes a ledger entry and takes the batch off t
   assert.ok(!after.some((i) => i.batchId === item.batchId));
 });
 
+test("acting on a slow seller's excess marks down only that part; the rest stays on the shelf", () => {
+  const s = state();
+  const list = markdownList({ batches: s.batches, products: s.products, now: NOW, store: s.store });
+  const item = list.find((i) => i.reason === 'slow_seller' && i.qty < i.batchQty);
+  assert.ok(item, 'the demo has a slow seller marked down in part');
+  const out = decideBatch(s, { batchId: item.batchId, by: 'S01', at: NOW, ledgerId: 'L-T4' });
+  assert.equal(out.ledgerEntry.qty, item.qty);
+  assert.equal(out.batches.length, s.batches.length);
+  const left = out.batches.find((b) => b.batchId === item.batchId);
+  assert.ok(Math.abs(left.qty - (item.batchQty - item.qty)) < 1e-9, `${left.qty} left of ${item.batchQty}`);
+  // What is left sells in time, so the batch is off the list.
+  const after = markdownList({ batches: out.batches, products: s.products, now: NOW, store: s.store });
+  assert.ok(!after.some((i) => i.batchId === item.batchId));
+});
+
 test('the acting staff member comes from the account map, else the lead on shift', () => {
   const s = state();
   assert.equal(actingStaffId({ ...s, config: { staffAccounts: { S05: 'acc-1' } } }, { accountId: 'acc-1', now: NOW }), 'S05');

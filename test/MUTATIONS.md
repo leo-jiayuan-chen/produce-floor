@@ -8,7 +8,11 @@ had four survivors; see the notes under the table. Rows 33-43 (12/2, fix
 pass) also cover `src/forge` and were all killed. The floor map's alert filter
 (`static/floor/src/main.js`) has no unit test. The built bundle carries it,
 but the live demo data had no held-back hazard, so it has not been seen
-working on screen.
+working on screen. Rows 44-60 (12/6: small-stock dumps, slow sellers marked
+down in part, the seed fixes) had one survivor, 56: no test pins which line
+the demo over-sends, only that there is a slow seller. Rows 52 and 53 first
+survived; the walk and the app now share `actOnMarkdownItem`, and a seed test
+checks that part of a slow seller's batch stays on the shelf.
 
 The runner applied each change by exact string match (exactly one match
 required) and restored the original file afterwards.
@@ -58,6 +62,23 @@ required) and restored the original file afterwards.
 | 41 | `expiry.js` | Every slow-seller line talks as if the days left were this batch's | `oldest.batch === batch` → `true` | slow seller is checked first-in-first-out; slow seller: a batch marked down for a middle batch does not call that batch the newest | killed (2 failing) |
 | 42 | `triage.js` | Sold out after closing still prices "× 0 trading h" | `hours > 0 ? \`Lost sales: … until` → `true ? \`Lost sales: … until` | gap with nothing left: out until the next delivery, lost sales over trading hours until then | killed (1 failing) |
 | 43 | `triage.js` | Short windows never read as minutes | `if (hours >= 0.1)` → `if (true)` | gap with stock on hand: lost sales count trading hours only | killed (1 failing) |
+| 44 | `disposition.js` | Exactly 0.25 kg counts as too small | `qty < MIN_STICKER_KG - 1e-9` → `qty <= MIN_STICKER_KG` | loose stock too small to sticker is dumped, and the bin is the only choice | killed (1 failing) |
+| 45 | `disposition.js` | Too-small stock can still be marked down | `grade === 'C' \|\| expired \|\| tooSmallToSticker(…)` → `grade === 'C' \|\| expired` | loose stock too small to sticker …; the seed history (the walk dumps small batches) | killed (28 failing) |
+| 46 | `disposition.js` | A too-small batch cannot be dumped without a grade | `reason !== 'expired' && !tooSmallToSticker(…)` → `reason !== 'expired'` | as 45 | killed (28 failing) |
+| 47 | `expiry.js` | Markdown list never turns a small row into a dump | `option.action === 'markdown' && tooSmallToSticker(…)` → `false` | as 45 | killed (28 failing) |
+| 48 | `expiry.js` | A loose slow-seller excess smaller than a bag | `Math.ceil(Math.max(excess, MIN_STICKER_KG) * 10 …)` → `Math.ceil(excess * 10 …)` | slow seller: a loose excess is stickered as at least a bag worth the sticker | killed (1 failing) |
+| 49 | `expiry.js` | Excess rounded to nearest, not up | `Math.ceil(excess - 1e-9)` → `Math.round(excess)` | slow seller uses the real trading hours by default | killed (1 failing) |
+| 50 | `expiry.js` | Slow seller marks the whole batch again | `if (take >= oldest.left - 1e-9)` → `if (true)` | 8 slow-seller tests | killed (8 failing) |
+| 51 | `expiry.js` | A batch marked down twice keeps only the last part | `(before?.qty ?? 0) + take` → `take` | slow seller: a batch marked down twice over shows as one row with the total | killed (1 failing) |
+| 52 | `seed.js` | The walk empties a partly marked batch | `batch.qty = acted.left;` → `batch.qty = 0;` | a slow seller is marked down in part: the rest of its batch stays on the shelf | killed (1 failing) |
+| 53 | `expiry.js` | The ledger books the whole batch for a part | `qty: item.qty` → `qty: item.batchQty` (in `actOnMarkdownItem`) | acting on a row books the row's stock …; acting on a slow seller's excess … | killed (2 failing) |
+| 54 | `seed.js` | Second damage report inside the duplicate window | `minute - taken[…].minute < …damaged` → `false` | every damage report in the history is real stock | killed (1 failing) |
+| 55 | `seed.js` | No over-sent line for the demo | `overSendForDemo(…)` → (line deleted) | the demo moment; whatever day the demo is set up …; acting on a slow seller's excess … | killed (3 failing) |
+| 56 | `seed.js` | Over-send picks the last line that works, not the one needing fewest cases | `cases <= 4 && (!best \|\| cases < best.cases)` → `cases <= 4` | — | **survived** |
+| 57 | `seed.js` | No Saturday casual | `['S09', [6], …]` → `['S09', [], …]` | on the Saturday peak a team member, not just the lead, covers each multideck | killed (1 failing) |
+| 58 | `forge/ops.js` | Acting on a part removes the whole batch | batch map → filter out the batch first | acting on a slow seller's excess marks down only that part … | killed (1 failing) |
+| 59 | `seed.js` | Lemons back in juicing bags | `{ avgUnitKg: 0.13 }` → `{ avgUnitKg: 0.13, juicing: true }` | fragile lines mark down early, juicing and value bags … | killed (1 failing) |
+| 60 | `expiry.js` | Nothing left of a partly marked batch | `left: roundQty(…)` → `left: 0` | acting on a row books …; acting on a slow seller's excess …; a slow seller is marked down in part … | killed (3 failing) |
 
 Survivors from rows 24-32:
 

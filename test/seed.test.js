@@ -285,6 +285,25 @@ test('the demo moment: Saturday peak, and the morning markdown list is waiting',
   assert.ok(demo.batches.some((b) => Date.parse(b.receivedAt) >= dayStart(today)), "today's delivery is in");
 });
 
+test('a slow seller is marked down in part: the rest of its batch stays on the shelf', () => {
+  for (const d of stores) {
+    const slow = d.ledger.filter((e) => e.reason === 'slow_seller');
+    assert.ok(slow.length > 0);
+    // The rest shows up again: a later ledger entry for the same batch, or still on hand.
+    const later = slow.filter(
+      (e) => d.batches.some((b) => b.batchId === e.batchId) || d.ledger.some((x) => x !== e && x.batchId === e.batchId && x.decidedAt > e.decidedAt),
+    );
+    assert.ok(later.length > 0, `none of ${slow.length} slow-seller markdowns left anything on the shelf`);
+  }
+});
+
+test('on the Saturday peak a team member, not just the lead, covers each multideck', () => {
+  const on = onShift({ staff: demo.staff, shifts: demo.shifts, now: DEMO_NOW, timeZone: 'Australia/Sydney' });
+  for (const zoneId of ['z-leafy', 'z-herbs', 'z-prepacked']) {
+    assert.ok(on.some((e) => e.member.role === 'team' && e.member.zoneIds.includes(zoneId)), `nobody on the team covers ${zoneId}`);
+  }
+});
+
 test('whatever day the demo is set up, the markdown list has a slow seller', () => {
   // Set-up seeds the store at the real time, so the slow seller cannot depend on the day.
   for (let d = 1; d <= 3; d += 1) {

@@ -1,8 +1,8 @@
 // Decisions on the floor: closing a report or acting on a markdown batch.
 // Pure functions over the loaded state; storage.js writes the results back.
 
-import { allowedOptions, decideDamaged, decideStock, optionFromKey, optionKey, resolveGap } from '../domain/disposition.js';
-import { markdownList } from '../domain/expiry.js';
+import { allowedOptions, decideDamaged, optionFromKey, optionKey, resolveGap } from '../domain/disposition.js';
+import { actOnMarkdownItem, markdownList } from '../domain/expiry.js';
 import { onShift } from '../domain/roster.js';
 import { storeTimeZone } from '../domain/store.js';
 import { isUnresolved } from '../domain/triage.js';
@@ -134,10 +134,10 @@ export function decideBatch(state, { batchId, decision, by, at, ledgerId }) {
   const chosen = decision ? options.find((o) => o.key === decision) : options[0];
   if (!chosen) throw new RangeError(`${decision} is not allowed for batch ${batchId}; choose ${options.map((o) => o.key).join(', ')}`);
   const product = state.products.find((p) => p.id === item.productId);
-  const ledgerEntry = decideStock({
-    id: ledgerId, batchId, product, zoneId: item.zoneId, qty: item.qty, option: optionFromKey(chosen.key),
-    reason: item.reason, decidedBy: by, decidedAt: toIso(at), store: state.store,
+  // A slow seller's markdown can be part of the batch; the rest stays on the shelf.
+  const { ledgerEntry, left } = actOnMarkdownItem({
+    item, product, option: optionFromKey(chosen.key), id: ledgerId, decidedBy: by, decidedAt: toIso(at), store: state.store,
   });
-  const batches = state.batches.filter((b) => b.batchId !== batchId);
+  const batches = state.batches.map((b) => (b.batchId === batchId ? { ...b, qty: left } : b)).filter((b) => b.qty > 0);
   return { ledgerEntry, batches, item, decision: chosen.key, label: chosen.label };
 }

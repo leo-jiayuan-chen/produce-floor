@@ -14,8 +14,8 @@
  * below is used for randomness; no Math.random, no Date.now.
  */
 
-import { decideDamaged, decideStock, optionFromKey, recommendDisposition, resolveGap } from './disposition.js';
-import { daysRemaining, markdownList } from './expiry.js';
+import { decideDamaged, optionFromKey, recommendDisposition, resolveGap } from './disposition.js';
+import { actOnMarkdownItem, daysRemaining, markdownList } from './expiry.js';
 import { nextShiftStart, onShift } from './roster.js';
 import { getSettings, storeTimeZone } from './store.js';
 import {
@@ -289,33 +289,31 @@ function pickKey(rng, weights) {
 /**
  * The demo moment needs a slow seller on the markdown list, and left to chance
  * it shows up about one morning in seven. When there is none, the supplier
- * over-sent one line: 2-4 extra cases go on its newest batch. The line picked
- * is one where that pushes an older batch onto the list (rotation: the old
- * stock is marked down so the new delivery sells in time), needing the fewest
- * cases; failing that, any line that becomes a slow seller. No random numbers
- * are drawn, so the history is the same with or without it.
+ * over-sent one line: 2-4 extra cases go on its newest batch, on the line that
+ * needs the fewest to become a slow seller (first in the catalog on a tie).
+ * Only the excess is marked down, so the row reads "8 bunches Basil (of 59
+ * bunches)". No random numbers are drawn, so the history is the same with or
+ * without it.
  * @param {{stock: Map<string, Batch[]>, products: Product[], caseQty: Map<string, number>, now: Date, store: any}} args
  */
 function overSendForDemo({ stock, products, caseQty, now, store }) {
   const at = now.getTime();
   /** @param {Batch[]} list */
   const current = (list) => list.filter((b) => b.qty > 0 && toDate(b.receivedAt).getTime() <= at);
-  const slowItems = (batches) => markdownList({ batches, products, now, store }).filter((i) => i.reason === 'slow_seller');
-  if (slowItems([...stock.values()].flatMap(current)).length > 0) return;
-  /** @type {{product: Product, batch: Batch, cases: number, rank: number}|null} */
+  const slow = (batches) => markdownList({ batches, products, now, store }).some((i) => i.reason === 'slow_seller');
+  if (slow([...stock.values()].flatMap(current))) return;
+  /** @type {{product: Product, batch: Batch, cases: number}|null} */
   let best = null;
   for (const p of products) {
     const list = current(/** @type {Batch[]} */ (stock.get(p.id)));
     if (list.length === 0) continue;
     const newest = list.reduce((a, b) => (toDate(b.receivedAt).getTime() >= toDate(a.receivedAt).getTime() ? b : a));
     const size = /** @type {number} */ (caseQty.get(p.id));
-    for (let cases = 2; cases <= 4; cases += 1) {
-      const items = slowItems(list.map((b) => (b === newest ? { ...b, qty: b.qty + cases * size } : b)));
-      if (items.length === 0) continue;
-      // Rank: an older batch marked down beats the new delivery itself; then fewer cases.
-      const rank = (items.some((i) => i.batchId !== newest.batchId) ? 0 : 10) + cases;
-      if (!best || rank < best.rank) best = { product: p, batch: newest, cases, rank };
-      break;
+    for (let cases = 2; cases <= 4 && (!best || cases < best.cases); cases += 1) {
+      if (slow(list.map((b) => (b === newest ? { ...b, qty: b.qty + cases * size } : b)))) {
+        best = { product: p, batch: newest, cases };
+        break;
+      }
     }
   }
   if (best) best.batch.qty = roundQty(best.product, best.batch.qty + best.cases * /** @type {number} */ (caseQty.get(best.product.id)));
@@ -478,22 +476,10 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
         const p = /** @type {Product} */ (products.find((x) => x.id === item.productId));
         const batch = /** @type {Batch} */ (all.find((b) => b.batchId === item.batchId));
         const confirmed = leadConfirmation(new Date(walkAt.getTime() + rng.int(0, 45) * MS_PER_MINUTE));
-        if (record && confirmed.at.getTime() <= nowMs) {
-          ledger.push(
-            decideStock({
-              id: '',
-              batchId: batch.batchId,
-              product: p,
-              qty: batch.qty,
-              option: item.option,
-              reason: item.reason,
-              decidedBy: confirmed.by,
-              decidedAt: confirmed.at,
-              store,
-            }),
-          );
-        }
-        batch.qty = 0;
+        // A slow seller's markdown can be part of a batch; the rest stays on the shelf.
+        const acted = actOnMarkdownItem({ item, product: p, id: '', decidedBy: confirmed.by, decidedAt: confirmed.at, store });
+        if (record && confirmed.at.getTime() <= nowMs) ledger.push(acted.ledgerEntry);
+        batch.qty = acted.left;
       }
     }
 
