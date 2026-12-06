@@ -178,7 +178,6 @@ modules:
     - key: produce-report-panel
       title: Floor report
       layout: basic
-      viewportSize: medium
       resource: portal-ui
       resolver:
         function: portalResolver
