@@ -10,6 +10,7 @@ import {
   stockOnHand,
   todaysExpiryList,
 } from '../src/domain/expiry.js';
+import { MIN_STICKER_KG, allowedOptions, decideStock } from '../src/domain/disposition.js';
 
 // December in Sydney is UTC+11.
 const syd = (local) => new Date(`${local.replace(' ', 'T')}:00+11:00`).toISOString();
@@ -105,6 +106,31 @@ test('markdown list: expired, last day, one day left, and two days left on a fra
   // Sorted by $ at risk, largest first.
   assert.deepEqual(list.map((i) => i.atRiskCents), [...list.map((i) => i.atRiskCents)].sort((a, b) => b - a));
   assert.equal(list[0].batchId, 's-mon');
+});
+
+test('loose stock too small to sticker is dumped, and the bin is the only choice', () => {
+  const batches = [
+    batch('p-tiny', 'potato', 0.1, '2026-11-25 06:00'), // 1 day left, 0.1 kg
+    batch('p-edge', 'potato', 0.25, '2026-11-25 06:00'), // 1 day left, exactly the minimum
+    batch('s-one', 'spinach', 1, '2026-12-13 06:00'), // a single bunch is still stickered
+  ];
+  const list = markdownList({ batches, products, now: NOW, store });
+  const byId = new Map(list.map((i) => [i.batchId, i]));
+  const tiny = /** @type {any} */ (byId.get('p-tiny'));
+  assert.deepEqual(tiny.option, { action: 'dump' });
+  assert.equal(tiny.reason, 'near_expiry');
+  assert.equal(tiny.text, '0.1 kg Washed Potatoes: Near expiry, under 0.25 kg: too little to sticker → dump');
+  assert.equal(tiny.recoveredCents, 0);
+  assert.equal(tiny.shrinkCents, tiny.atRiskCents);
+  assert.deepEqual(byId.get('p-edge')?.option, { action: 'markdown', discountPct: 50 });
+  assert.deepEqual(byId.get('s-one')?.option, { action: 'markdown', discountPct: 50 });
+  assert.equal(MIN_STICKER_KG, 0.25);
+  assert.deepEqual(allowedOptions({ product: potato, qty: 0.1 }), [{ action: 'dump' }]);
+  assert.ok(allowedOptions({ product: potato, qty: 0.25 }).length > 1);
+  // The dump is accepted as a decision without a damage grade; a bigger batch is not.
+  const entry = decideStock({ id: 'L1', product: potato, qty: 0.1, option: { action: 'dump' }, reason: 'near_expiry', decidedBy: 'S01', decidedAt: NOW, store });
+  assert.equal(entry.action, 'dump');
+  assert.throws(() => decideStock({ id: 'L2', product: potato, qty: 0.25, option: { action: 'dump' }, reason: 'near_expiry', decidedBy: 'S01', decidedAt: NOW, store }), RangeError);
 });
 
 test('slow seller: listed only when stock on hand / daily sales is more than the days left', () => {

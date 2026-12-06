@@ -180,7 +180,7 @@ const CATALOG = [
   product('basil', 'Basil', 'bunch', 215, 350, 3, 1.2, 'z-tomato', 10, { avgUnitKg: 0.08, early: true }),
   // Citrus and kiwifruit
   product('orange', 'Valencia Oranges', 'kg', 255, 390, 14, 4, 'z-citrus', 15, { juicing: true }),
-  product('lemon', 'Lemons', 'each', 65, 100, 14, 5, 'z-citrus', 40, { avgUnitKg: 0.13, juicing: true }),
+  product('lemon', 'Lemons', 'each', 65, 100, 14, 5, 'z-citrus', 40, { avgUnitKg: 0.13 }),
   product('kiwifruit', 'Green Kiwifruit', 'each', 78, 120, 10, 3, 'z-citrus', 30, { avgUnitKg: 0.11 }),
   // Apples and pears
   product('gala', 'Royal Gala Apples', 'kg', 460, 690, 14, 3.5, 'z-apples', 12, { juicing: true }),
@@ -219,6 +219,7 @@ const STAFF = [
   { id: 'S06', name: "Liam O'Connor", role: 'team', zoneIds: ['z-apples', 'z-citrus', 'z-ground', 'z-berries', 'z-tropical'] },
   { id: 'S07', name: 'Sofia Rossi', role: 'lead', zoneIds: ['z-entrance', 'z-markdown'] },
   { id: 'S08', name: 'Ben Tran', role: 'team', zoneIds: ['z-ground', 'z-apples', 'z-citrus', 'z-tropical', 'z-entrance'] },
+  { id: 'S09', name: 'Ella Nguyen', role: 'team', zoneIds: ['z-leafy', 'z-herbs', 'z-prepacked', 'z-tomato'] },
 ];
 
 /** [staffId, weekdays, start, end]: weekday early 06:00-14:30, late 14:00-22:00; weekends differ. */
@@ -233,6 +234,7 @@ const SHIFT_PLAN = [
   ['S02', [6], '06:00', '14:30'],
   ['S05', [6], '06:00', '14:30'],
   ['S06', [6], '06:00', '14:30'],
+  ['S09', [6], '06:00', '14:30'], // Saturday casual, so the multidecks are covered on the busiest morning
   ['S03', [6], '14:00', '21:30'],
   ['S07', [6], '14:00', '21:30'],
   ['S04', [0], '07:00', '15:30'],
@@ -282,6 +284,41 @@ function hazardSetup(zoneId) {
 function pickKey(rng, weights) {
   const keys = Object.keys(weights);
   return rng.weighted(keys, (k) => weights[k]);
+}
+
+/**
+ * The demo moment needs a slow seller on the markdown list, and left to chance
+ * it shows up about one morning in seven. When there is none, the supplier
+ * over-sent one line: 2-4 extra cases go on its newest batch. The line picked
+ * is one where that pushes an older batch onto the list (rotation: the old
+ * stock is marked down so the new delivery sells in time), needing the fewest
+ * cases; failing that, any line that becomes a slow seller. No random numbers
+ * are drawn, so the history is the same with or without it.
+ * @param {{stock: Map<string, Batch[]>, products: Product[], caseQty: Map<string, number>, now: Date, store: any}} args
+ */
+function overSendForDemo({ stock, products, caseQty, now, store }) {
+  const at = now.getTime();
+  /** @param {Batch[]} list */
+  const current = (list) => list.filter((b) => b.qty > 0 && toDate(b.receivedAt).getTime() <= at);
+  const slowItems = (batches) => markdownList({ batches, products, now, store }).filter((i) => i.reason === 'slow_seller');
+  if (slowItems([...stock.values()].flatMap(current)).length > 0) return;
+  /** @type {{product: Product, batch: Batch, cases: number, rank: number}|null} */
+  let best = null;
+  for (const p of products) {
+    const list = current(/** @type {Batch[]} */ (stock.get(p.id)));
+    if (list.length === 0) continue;
+    const newest = list.reduce((a, b) => (toDate(b.receivedAt).getTime() >= toDate(a.receivedAt).getTime() ? b : a));
+    const size = /** @type {number} */ (caseQty.get(p.id));
+    for (let cases = 2; cases <= 4; cases += 1) {
+      const items = slowItems(list.map((b) => (b === newest ? { ...b, qty: b.qty + cases * size } : b)));
+      if (items.length === 0) continue;
+      // Rank: an older batch marked down beats the new delivery itself; then fewer cases.
+      const rank = (items.some((i) => i.batchId !== newest.batchId) ? 0 : 10) + cases;
+      if (!best || rank < best.rank) best = { product: p, batch: newest, cases, rank };
+      break;
+    }
+  }
+  if (best) best.batch.qty = roundQty(best.product, best.batch.qty + best.cases * /** @type {number} */ (caseQty.get(best.product.id)));
 }
 
 /**
@@ -518,7 +555,12 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
           const want = rng.chance(0.06) ? size * rng.int(1, 2) : Math.min(demand.get(p.id) * rng.float(0.03, 0.12), damageCap(p));
           const qty = roundQty(p, Math.min(want, onHandAt(p, minute) * 0.5));
           if (qty < minUnit(p)) continue;
-          /** @type {any[]} */ (damage.get(p.id)).push({ minute, qty });
+          // A second damage report on the same line inside the duplicate window
+          // would be triaged as a possible duplicate and never take stock off
+          // the shelf, so the shelf maths here would count it and the ledger not.
+          const taken = /** @type {any[]} */ (damage.get(p.id));
+          if (taken.length > 0 && minute - taken[taken.length - 1].minute < settings.duplicateWindowMinutes.damaged) continue;
+          taken.push({ minute, qty });
           drafts.push({ minute, report: { type: 'damaged', zoneId: p.zoneId, productId: p.id, qty, grade: pickKey(rng, gradeWeights(p)) } });
           damaged += 1;
           break;
@@ -694,6 +736,8 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
     }
     for (const [id, list] of stock) stock.set(id, list.filter((b) => b.qty > 0));
   }
+
+  overSendForDemo({ stock, products, caseQty, now: nowDate, store });
 
   ledger.sort((a, b) => toDate(a.decidedAt).getTime() - toDate(b.decidedAt).getTime());
   ledger.forEach((entry, i) => {

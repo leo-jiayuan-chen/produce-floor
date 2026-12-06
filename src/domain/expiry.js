@@ -13,7 +13,7 @@
  */
 
 import { dailyUnits, formatNumber, formatQty, formatRate, getProduct } from './catalog.js';
-import { estimateOption, optionLabel } from './disposition.js';
+import { MIN_STICKER_KG, estimateOption, optionLabel, tooSmallToSticker } from './disposition.js';
 import { roundCents } from './money.js';
 import { averageTradingHoursPerDay, storeTimeZone } from './store.js';
 import { localDayNumber, toDate } from './time.js';
@@ -146,6 +146,10 @@ export function markdownList({ batches, products, now, store }) {
     list.sort((a, b) => toDate(a.receivedAt).getTime() - toDate(b.receivedAt).getTime() || (a.batchId < b.batchId ? -1 : 1));
     /** @param {Batch} batch @param {number} onShelf @param {number} remaining @param {MarkdownItem['reason']} reason @param {Option} option @param {number|null} daysToSell @param {string} text */
     const add = (batch, onShelf, remaining, reason, option, daysToSell, text) => {
+      if (option.action === 'markdown' && tooSmallToSticker(product, batch.qty)) {
+        option = { action: 'dump' };
+        text = `${reason === 'slow_seller' ? 'Slow seller' : 'Near expiry'}, under ${formatNumber(MIN_STICKER_KG)} kg: too little to sticker → dump`;
+      }
       const estimate = estimateOption({ product, qty: batch.qty, option, store });
       items.push({
         batchId: batch.batchId,

@@ -143,14 +143,21 @@ export function juicingPlan(product, qty, store) {
   return { bags, bagPriceCents: juicing.bagPriceCents };
 }
 
+/** Loose (kg) stock below this is too little to bag and sticker, so it is dumped. */
+export const MIN_STICKER_KG = 0.25;
+
+/** @param {Product} product @param {number} qty */
+export const tooSmallToSticker = (product, qty) => product.unit === 'kg' && qty < MIN_STICKER_KG - 1e-9;
+
 /**
- * Options that are allowed for this stock. Grade C and stock past its shelf
- * life can only be dumped; anything else is never dumped.
+ * Options that are allowed for this stock. Grade C, stock past its shelf life
+ * and loose stock too small to sticker can only be dumped; anything else is
+ * never dumped.
  * @param {{product: Product, qty: number, grade?: Grade, expired?: boolean, store?: Partial<Store>}} args
  * @returns {Option[]}
  */
 export function allowedOptions({ product, qty, grade, expired = false, store }) {
-  if (grade === 'C' || expired) return [{ action: 'dump' }];
+  if (grade === 'C' || expired || tooSmallToSticker(product, qty)) return [{ action: 'dump' }];
   /** @type {Option[]} */
   const options = [
     { action: 'markdown', discountPct: 30 },
@@ -307,8 +314,8 @@ export function decideDamaged({ id, report, product, option, qty, decidedBy, dec
  */
 export function decideStock({ id, batchId = null, product, zoneId, qty, option, reason, decidedBy, decidedAt, store }) {
   if (!['near_expiry', 'slow_seller', 'expired'].includes(reason)) throw new RangeError(`Unknown stock reason: ${reason}`);
-  if (option.action === 'dump' && reason !== 'expired') {
-    throw new RangeError('Only stock past its shelf life is dumped without a damage grade');
+  if (option.action === 'dump' && reason !== 'expired' && !tooSmallToSticker(product, qty)) {
+    throw new RangeError('Without a damage grade, only stock past its shelf life or too small to sticker is dumped');
   }
   if (reason === 'expired' && option.action !== 'dump') {
     throw new RangeError('Stock past its shelf life can only be dumped');

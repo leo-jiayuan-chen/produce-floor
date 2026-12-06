@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_SEED, DEMO_NOW, HISTORY_DAYS, caseQtyOf, createDemoStore, mulberry32 } from '../src/domain/seed.js';
 import { validateCatalog } from '../src/domain/catalog.js';
+import { MIN_STICKER_KG } from '../src/domain/disposition.js';
 import { markdownList } from '../src/domain/expiry.js';
 import { onShift, validateRoster } from '../src/domain/roster.js';
 import { getSettings, tradingMinutesBetween } from '../src/domain/store.js';
@@ -190,9 +191,11 @@ test('nothing is dated after now', () => {
 
 test('disposition rules hold across the whole history', () => {
   for (const e of demo.ledger) {
+    // Loose stock under MIN_STICKER_KG is too little to sticker and goes in the bin.
+    const loose = e.unit === 'kg' && e.qty < MIN_STICKER_KG;
     if (e.reason === 'damaged_C') assert.equal(e.action, 'dump', `${e.id}: grade C must be dumped`);
-    if (e.reason === 'damaged_A' || e.reason === 'damaged_B') assert.notEqual(e.action, 'dump', `${e.id}: A/B are never dumped`);
-    if (e.reason === 'near_expiry' || e.reason === 'slow_seller') assert.equal(e.action, 'markdown', e.id);
+    if (e.reason === 'damaged_A' || e.reason === 'damaged_B') assert.equal(e.action === 'dump', loose, `${e.id}: A/B are dumped only when too small to sticker`);
+    if (e.reason === 'near_expiry' || e.reason === 'slow_seller') assert.equal(e.action, loose ? 'dump' : 'markdown', e.id);
     if (e.reason === 'expired') assert.equal(e.action, 'dump', e.id);
     assert.equal(e.destination, e.action === 'dump' ? 'bin' : 'markdown_area', e.id);
   }
@@ -282,6 +285,16 @@ test('the demo moment: Saturday peak, and the morning markdown list is waiting',
   assert.ok(demo.batches.some((b) => Date.parse(b.receivedAt) >= dayStart(today)), "today's delivery is in");
 });
 
+test('whatever day the demo is set up, the markdown list has a slow seller', () => {
+  // Set-up seeds the store at the real time, so the slow seller cannot depend on the day.
+  for (let d = 1; d <= 3; d += 1) {
+    const now = new Date(Date.parse(DEMO_NOW) + d * 86400000).toISOString();
+    const s = createDemoStore({ now });
+    const list = markdownList({ batches: s.batches, products: s.products, now, store: s.store });
+    assert.ok(list.some((i) => i.reason === 'slow_seller'), `no slow seller at ${now}`);
+  }
+});
+
 // ---------------------------------------------------------------- catalog
 
 test('the catalog prices and ranges like a real department', () => {
@@ -310,7 +323,10 @@ test('fragile lines mark down early, juicing and value bags go to lines that sui
     assert.equal(product(id).markdownEarly, true, `${id} marks down early`);
   }
   for (const id of ['potato', 'brown-onion', 'pumpkin', 'gala', 'orange']) assert.equal(product(id).markdownEarly, false, id);
-  for (const id of ['orange', 'lemon', 'gala', 'cripps-pink', 'granny-smith', 'carrot']) assert.equal(product(id).juicing, true, `${id} can be juiced`);
+  for (const id of ['orange', 'gala', 'cripps-pink', 'granny-smith', 'carrot']) assert.equal(product(id).juicing, true, `${id} can be juiced`);
+  // Lemons are not juiced in store; spare lemons go in a value bag.
+  assert.equal(product('lemon').juicing, undefined, 'lemons are not juiced');
+  assert.notEqual(product('lemon').valueBag, false, 'lemons can go in a value bag');
   for (const id of ['iceberg', 'cos', 'celery', 'salad-leaves', 'watermelon', 'cherry', 'lychee', 'pumpkin']) {
     assert.equal(product(id).valueBag, false, `${id} does not go in a value bag`);
   }
@@ -352,6 +368,17 @@ test('a duplicate is closed as a duplicate, not worked as a gap, and comes from 
       if (r.status === 'done') assert.equal(r.resolution, 'duplicate', r.id);
       assert.notEqual(r.reportedBy, byId.get(r.duplicateOf).reportedBy, `${r.id} reported by the same person as ${r.duplicateOf}`);
     }
+  }
+});
+
+test('every damage report in the history is real stock: none is held back as a duplicate', () => {
+  for (const d of stores) {
+    const damaged = d.reports.filter((r) => r.type === 'damaged');
+    assert.ok(damaged.length > 0);
+    for (const r of damaged) assert.ok(!r.duplicateOf, `${r.id} was triaged as a duplicate of ${r.duplicateOf}`);
+    // So each finished one has exactly one ledger entry.
+    const ledgerFor = new Map(d.ledger.filter((e) => e.reportId).map((e) => [e.reportId, e]));
+    for (const r of damaged.filter((x) => x.status === 'done')) assert.ok(ledgerFor.has(r.id), `${r.id} has no ledger entry`);
   }
 });
 
