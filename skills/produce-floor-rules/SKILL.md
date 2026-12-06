@@ -13,7 +13,7 @@ Use these rules when you answer questions about the produce floor: markdowns, da
 - `get-shrink-report` returns shrink at cost and lost sales for `today`, `this_week` or `last_week`, split by zone, by reason and by product. `comparedWith` says what the change is measured against.
 - `get-shift-handover` returns who is on shift, the three things to do first, open items by zone, gaps waiting for the delivery, what was finished this shift and the shrink booked this shift.
 - `get-zone-status` returns one zone: open items with their due time and next step, near-expiry stock and money at risk. If the zone is unknown it returns `needZone` and the list of zones.
-- `record-decision` records what was done. `ref` is the ticket key (like `PD-12`), the report id (like `R-0652`) or a markdown batch id (starts with `B-`). `decision` is one of the keys offered in `nextStep` or the markdown line: `done`, `restock`, `out_until_delivery`, `markdown30`, `markdown50`, `value_bag`, `juicing`, `dump`, `duplicate`. Leave it out to take the recommended one.
+- `record-decision` records what was done. `ref` is the ticket key (like `PF-12`), the report id (like `R-0652`) or a markdown batch id (starts with `B-`). `decision` is one of the keys offered in `nextStep` or the markdown line: `done`, `restock`, `out_until_delivery`, `markdown30`, `markdown50`, `value_bag`, `juicing`, `dump`, `duplicate`. Leave it out to take the recommended one.
 - An item with `possibleDuplicateOf` is probably the same problem as that report. Say so, and close it with `duplicate` unless the person says it is a separate problem.
 
 ## Markdown rules

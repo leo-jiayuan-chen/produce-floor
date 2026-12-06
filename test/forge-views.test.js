@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createDemoStore } from '../src/domain/seed.js';
 import { sampleReports } from '../src/forge/samples.js';
 import { decideReport } from '../src/forge/ops.js';
+import { markdownList } from '../src/domain/expiry.js';
 import { describeReport, floorView, handoverView, markdownView, resolveZone, shrinkView, zoneView } from '../src/forge/views.js';
 
 const NOW = '2026-12-02T03:15:00.000Z'; // Wed 14:15 Sydney
@@ -136,8 +137,20 @@ test('quantities on their own carry the unit, also for products sold each', () =
   const unit = (id) => s.products.find((p) => p.id === id).unit;
   const each = f.markdown.filter((m) => unit(m.product) === 'each');
   assert.ok(each.some((m) => m.batchId === 'B-T-cos'), 'the test cos batch is on the list');
-  for (const m of each) assert.match(m.qty, /^\d+(\.\d+)? each$/, m.productName);
+  for (const m of each) assert.match(m.qty, /^\d+(\.\d+)?( of \d+(\.\d+)?)? each$/, m.productName);
   for (const m of markdownView(s, { now: NOW }).items) assert.match(m.qty, /[a-z]$/, m.product);
+});
+
+test("a slow seller's partial row on the floor reads as part of its batch", () => {
+  const s = state();
+  const f = floorView(s, { now: NOW });
+  const list = markdownList({ batches: s.batches, products: s.products, now: NOW, store: s.store });
+  const part = list.find((i) => i.reason === 'slow_seller' && i.qty < i.batchQty);
+  assert.ok(part, 'the demo has a partial slow seller');
+  const row = f.markdown.find((m) => m.batchId === part.batchId);
+  assert.match(row.qty, new RegExp(`^${part.qty} of ${part.batchQty} [a-z]+$`));
+  const whole = f.markdown.find((m) => m.reason !== 'slow_seller');
+  assert.ok(!whole.qty.includes(' of '), whole.qty);
 });
 
 test('the floor payload covers every zone and drops finished work', () => {

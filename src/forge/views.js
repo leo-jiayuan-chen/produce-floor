@@ -301,7 +301,8 @@ export function floorView(state, { now, config = {} }) {
     product: i.productId,
     productName: i.productName,
     zone: i.zoneId,
-    qty: qtyText(i.qty, i.unit),
+    // A slow seller's row can be part of the batch: "8 of 59 bunches".
+    qty: i.qty < i.batchQty ? `${formatNumber(i.qty)} of ${qtyText(i.batchQty, i.unit)}` : qtyText(i.qty, i.unit),
     reason: i.reason,
     daysRemaining: i.daysRemaining,
     daysToSell: i.daysToSell,

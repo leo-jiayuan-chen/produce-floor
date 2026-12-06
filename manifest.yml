@@ -161,7 +161,7 @@ modules:
           title: Item
           type: string
           required: true
-          description: Ticket key (PD-12), report id (R-0652) or markdown batch id (B-...).
+          description: Ticket key (PF-12), report id (R-0652) or markdown batch id (B-...).
         decision:
           title: Decision
           type: string

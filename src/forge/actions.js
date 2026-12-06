@@ -57,7 +57,7 @@ export async function recordDecisionAction(payload, context) {
   return run('record', payload, async () => {
     const ref = input(payload, 'ref');
     const decision = input(payload, 'decision')?.toLowerCase().replace(/[\s-]+/g, '_');
-    if (!ref) return { error: 'Which item? Give the ticket or report number (like PD-12 or R-0652), or the batch id from the markdown list.' };
+    if (!ref) return { error: 'Which item? Give the ticket or report number (like PF-12 or R-0652), or the batch id from the markdown list.' };
     const accountId = accountOf(payload, context);
     const now = new Date();
     if (/^B-/i.test(ref)) {
