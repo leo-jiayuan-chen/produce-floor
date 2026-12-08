@@ -144,11 +144,13 @@ test('shrink report totals for the week', () => {
   assert.equal(r.previousRange.label, 'week of 2026-12-07');
   assert.deepEqual(r.totals, { shrinkCents: 2860, recoveredCents: 1300, costCents: 4160, lostSalesCents: 4065, kg: 8.7, count: 4, gapCount: 2 });
   assert.deepEqual(r.previousTotals, { shrinkCents: 1200, recoveredCents: 100, costCents: 1300, lostSalesCents: 0, kg: 3.3, count: 2, gapCount: 0 });
-  assert.deepEqual(r.comparison.shrinkCents, { current: 2860, previous: 1200, diff: 1660, pct: 138.3 });
+  // The change figures leave out today's markdown walk (L2) while the day runs; the totals keep it.
+  assert.equal(r.comparableTotals.shrinkCents, 2360);
+  assert.deepEqual(r.comparison.shrinkCents, { current: 2360, previous: 1200, diff: 1160, pct: 96.7 });
   // Last week had no gap lost sales: no percentage.
   assert.deepEqual(r.comparison.lostSalesCents, { current: 4065, previous: 0, diff: 4065, pct: null });
-  assert.deepEqual(r.comparison.kg, { current: 8.7, previous: 3.3, diff: 5.4, pct: 163.6 });
-  assert.deepEqual(r.comparison.count, { current: 4, previous: 2, diff: 2, pct: 100 });
+  assert.deepEqual(r.comparison.kg, { current: 7.2, previous: 3.3, diff: 3.9, pct: 118.2 });
+  assert.deepEqual(r.comparison.count, { current: 3, previous: 2, diff: 1, pct: 50 });
 });
 
 test('shrink report by zone: largest shrink first, with the change on last week', () => {
@@ -160,7 +162,7 @@ test('shrink report by zone: largest shrink first, with the change on last week'
   ]);
   const [berries, leafy, ground] = r.byZone;
   assert.equal(berries.zoneName, 'Berries & Stone Fruit');
-  assert.equal(berries.change.shrinkCents.pct, 150);
+  assert.equal(berries.change.shrinkCents.pct, 100); // L1 against P1; today's walk (L2) not compared yet
   assert.equal(leafy.change.shrinkCents.pct, null); // nothing last week
   assert.equal(ground.change.shrinkCents.pct, -100);
 });
@@ -201,9 +203,12 @@ test('shrink report for a day compares with the day before', () => {
   assert.equal(r.range.label, '2026-12-16');
   assert.equal(r.totals.shrinkCents, 500);
   assert.equal(r.totals.lostSalesCents, 873);
-  assert.equal(r.previousTotals.shrinkCents, 360);
+  // Yesterday's walk (L4) and today's (L2) are both left out of the change while today runs.
+  assert.equal(r.previousTotals.shrinkCents, 0);
   assert.equal(r.previousTotals.lostSalesCents, 3192);
-  assert.equal(r.comparison.shrinkCents.pct, 38.9);
+  assert.equal(r.comparableTotals.shrinkCents, 0);
+  assert.equal(r.comparison.shrinkCents.pct, null);
+  assert.equal(r.previousRange.walkLeftOut, true);
 });
 
 test('a period in progress is compared with the same stretch of the one before', () => {
@@ -217,10 +222,10 @@ test('a period in progress is compared with the same stretch of the one before',
   const day = shrinkReport({ ledger, reports, products, zones, store, period: 'day', now: NOW });
   assert.equal(day.previousRange.partial, true);
   assert.equal(day.previousRange.end, syd('2026-12-15 10:00'));
-  assert.equal(day.previousTotals.count, 1); // L4 at 07:30, not L3 at 12:00
+  assert.equal(day.previousTotals.count, 0); // L3 at 12:00 is after the cut; L4 at 07:30 is that day's walk
 });
 
-test("until today's markdown walk is booked, the matching day before leaves its walk out too", () => {
+test('while a day runs, its markdown walk is left out of the change on both sides, booked or not', () => {
   const l = [
     entry('Y1', 'strawberry', 'z-berries', 'near_expiry', 6, 5000, 2000, '2026-12-15 07:30'), // yesterday's walk
     entry('Y2', 'potato', 'z-ground', 'damaged_B', 2, 1000, 0, '2026-12-15 08:00'),
@@ -229,16 +234,23 @@ test("until today's markdown walk is booked, the matching day before leaves its 
     entry('W2', 'spinach', 'z-leafy', 'expired', 1, 700, 0, '2026-12-09 07:30'), // last Wednesday's walk
   ];
   const day = shrinkReport({ ledger: l, products, zones, store, period: 'day', now: NOW });
-  assert.equal(day.previousTotals.shrinkCents, 1000); // Y2 only, not Y1
-  assert.equal(day.totals.shrinkCents, 2000);
+  assert.equal(day.previousTotals.shrinkCents, 1000); // Y2 only
+  assert.equal(day.comparableTotals.shrinkCents, 2000);
   // Last week: Monday and Tuesday keep their walks; only Wednesday's is left out.
-  assert.equal(shrinkReport({ ledger: l, products, zones, store, period: 'week', now: NOW }).previousTotals.shrinkCents, 400);
-  // Once today's walk is booked, both sides count their walks.
+  const week = shrinkReport({ ledger: l, products, zones, store, period: 'week', now: NOW });
+  assert.equal(week.previousTotals.shrinkCents, 400);
+  // Booking one row of today's walk changes the total, not the comparison: no jump.
   const walked = [...l, entry('T2', 'strawberry', 'z-berries', 'slow_seller', 3, 600, 300, '2026-12-16 07:40')];
-  assert.equal(shrinkReport({ ledger: walked, products, zones, store, period: 'day', now: NOW }).previousTotals.shrinkCents, 4000);
-  assert.equal(shrinkReport({ ledger: walked, products, zones, store, period: 'week', now: NOW }).previousTotals.shrinkCents, 1100);
-  // A finished period is never trimmed.
-  assert.equal(shrinkReport({ ledger: l, products, zones, store, period: 'day', now: NOW, offset: -1 }).totals.shrinkCents, 4000);
+  const after = shrinkReport({ ledger: walked, products, zones, store, period: 'day', now: NOW });
+  assert.equal(after.totals.shrinkCents, 2300);
+  assert.equal(after.comparableTotals.shrinkCents, 2000);
+  assert.equal(after.previousTotals.shrinkCents, 1000);
+  assert.equal(shrinkReport({ ledger: walked, products, zones, store, period: 'week', now: NOW }).previousTotals.shrinkCents, 400);
+  // A finished day compares in full.
+  const yesterday = shrinkReport({ ledger: l, products, zones, store, period: 'day', now: NOW, offset: -1 });
+  assert.equal(yesterday.totals.shrinkCents, 4000);
+  assert.equal(yesterday.comparableTotals.shrinkCents, 4000);
+  assert.equal(yesterday.previousRange.walkLeftOut, false);
 });
 
 test('a finished period is compared with the whole one before', () => {

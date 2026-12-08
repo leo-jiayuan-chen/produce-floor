@@ -194,30 +194,29 @@ function comparedRange(period, now, store, offset, range) {
 const WALK_REASONS = new Set(['near_expiry', 'slow_seller', 'expired']);
 
 /**
- * Ledger for the stretch compared with a period still in progress. Until
- * today's markdown walk is booked, the matching day of the previous stretch
- * leaves its walk out too, so the comparison is like for like rather than a
- * drop that only means "the walk has not been confirmed yet".
+ * While a day is still running, its markdown walk may be booked or not yet
+ * (and it may come early, late, in parts, or find nothing). Rather than guess,
+ * a comparison in progress leaves the walk out of that day on both sides:
+ * today's walk entries from the current side, and the matching day's from
+ * the side compared with. Totals still include everything; only the change
+ * figures use this. Earlier days compare in full.
  * @param {LedgerEntry[]} ledger
- * @param {Date|string|number} now
- * @param {Partial<Store>} store
- * @param {{end: string}} previous
+ * @param {{start: string, end: string}} window the running day (or the matching day before)
  */
-function likeForLike(ledger, now, store, previous) {
-  const tz = storeTimeZone(store);
-  const nowMs = toDate(now).getTime();
-  const todayStart = localToUtc(localParts(nowMs, tz).dateKey, 0, tz).getTime();
-  const walkedToday = ledger.some((e) => {
-    const at = toDate(e.decidedAt).getTime();
-    return WALK_REASONS.has(e.reason) && at >= todayStart && at <= nowMs;
-  });
-  if (walkedToday) return ledger;
-  const end = Date.parse(previous.end);
-  const dayStart = localToUtc(localParts(end, tz).dateKey, 0, tz).getTime();
+function withoutWalk(ledger, window) {
+  const start = Date.parse(window.start);
+  const end = Date.parse(window.end);
   return ledger.filter((e) => {
     const at = toDate(e.decidedAt).getTime();
-    return !(WALK_REASONS.has(e.reason) && at >= dayStart && at < end);
+    return !(WALK_REASONS.has(e.reason) && at >= start && at < end);
   });
+}
+
+/** Start of the local day that `end` closes (end itself when it falls on midnight). */
+function dayOpenedBy(end, tz) {
+  const last = localParts(end - 1, tz);
+  const start = localToUtc(last.dateKey, 0, tz).getTime();
+  return localParts(end, tz).minutes === 0 && localParts(end, tz).dateKey !== last.dateKey ? end : start;
 }
 
 /**
@@ -230,21 +229,32 @@ export function shrinkReport({ ledger = [], reports = [], products, zones, store
   const range = periodRange(period, now, store, offset);
   const previousRange = comparedRange(period, now, store, offset, range);
   const cur = aggregate({ ledger, reports, products, store, now, range });
-  const prevLedger = previousRange.partial ? likeForLike(ledger, now, store, previousRange) : ledger;
-  const prev = aggregate({ ledger: prevLedger, reports, products, store, now, range: previousRange });
+  let cmp = cur;
+  let prev;
+  if (previousRange.partial) {
+    const tz = storeTimeZone(store);
+    const nowMs = Math.min(toDate(now).getTime(), Date.parse(range.end));
+    const prevEnd = Date.parse(previousRange.end);
+    const today = { start: new Date(dayOpenedBy(nowMs, tz)).toISOString(), end: new Date(nowMs + 1).toISOString() };
+    const matching = { start: new Date(dayOpenedBy(prevEnd, tz)).toISOString(), end: previousRange.end };
+    cmp = aggregate({ ledger: withoutWalk(ledger, today), reports, products, store, now, range });
+    prev = aggregate({ ledger: withoutWalk(ledger, matching), reports, products, store, now, range: previousRange });
+  } else {
+    prev = aggregate({ ledger, reports, products, store, now, range: previousRange });
+  }
   const byCents = (a, b) => b.shrinkCents - a.shrinkCents || b.lostSalesCents - a.lostSalesCents;
   const zoneIds = new Set([...cur.byZone.keys(), ...prev.byZone.keys()]);
   const byZone = [...zoneIds]
     .map((zoneId) => {
       const c = cur.byZone.get(zoneId) ?? emptyRow();
       const p = prev.byZone.get(zoneId) ?? emptyRow();
-      return { zoneId, zoneName: zoneName(zones, zoneId), ...tidy(c), change: changeOf(c, p) };
+      return { zoneId, zoneName: zoneName(zones, zoneId), ...tidy(c), change: changeOf(cmp.byZone.get(zoneId) ?? emptyRow(), p) };
     })
     .sort((a, b) => byCents(a, b) || (a.zoneId < b.zoneId ? -1 : 1));
   const byReason = SHRINK_REASONS.map((reason) => {
     const c = /** @type {ReturnType<typeof emptyRow>} */ (cur.byReason.get(reason));
     const p = /** @type {ReturnType<typeof emptyRow>} */ (prev.byReason.get(reason));
-    return { reason, ...tidy(c), change: changeOf(c, p) };
+    return { reason, ...tidy(c), change: changeOf(/** @type {any} */ (cmp.byReason.get(reason)), p) };
   });
   const topProducts = [...cur.byProduct.entries()]
     .map(([productId, c]) => {
@@ -255,7 +265,7 @@ export function shrinkReport({ ledger = [], reports = [], products, zones, store
         productName: product ? product.name : productId,
         zoneId: product ? product.zoneId : null,
         ...tidy(c),
-        change: changeOf(c, p),
+        change: changeOf(cmp.byProduct.get(productId) ?? emptyRow(), p),
       };
     })
     .filter((row) => row.shrinkCents > 0 || row.lostSalesCents > 0)
@@ -263,16 +273,19 @@ export function shrinkReport({ ledger = [], reports = [], products, zones, store
     .slice(0, topN);
   const totals = tidy(cur.totals);
   const previousTotals = tidy(prev.totals);
+  // What the change figures compare: the same as totals, except today's markdown walk while the day runs.
+  const comparableTotals = tidy(cmp.totals);
   return {
     range,
-    previousRange,
+    previousRange: { ...previousRange, walkLeftOut: previousRange.partial },
     totals,
     previousTotals,
+    comparableTotals,
     comparison: {
-      shrinkCents: compare(totals.shrinkCents, previousTotals.shrinkCents),
-      lostSalesCents: compare(totals.lostSalesCents, previousTotals.lostSalesCents),
-      kg: compare(totals.kg, previousTotals.kg, (n) => Math.round(n * 10) / 10),
-      count: compare(totals.count, previousTotals.count),
+      shrinkCents: compare(comparableTotals.shrinkCents, previousTotals.shrinkCents),
+      lostSalesCents: compare(comparableTotals.lostSalesCents, previousTotals.lostSalesCents),
+      kg: compare(comparableTotals.kg, previousTotals.kg, (n) => Math.round(n * 10) / 10),
+      count: compare(comparableTotals.count, previousTotals.count),
     },
     byZone,
     byReason,

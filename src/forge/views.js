@@ -172,6 +172,9 @@ export function markdownView(state, { now, zone } = /** @type {any} */ ({})) {
 
 const pctText = (pct) => (pct === null ? 'no previous figure' : `${pct > 0 ? '+' : ''}${pct}%`);
 
+/** @param {{pct: number|null}} c */
+const changeOnly = (c) => ({ change: pctText(c.pct), pct: c.pct });
+
 function compareMoney(current, previous) {
   const pct = percentChange(current, previous);
   return { now: money(current), before: money(previous), change: pctText(pct), pct };
@@ -192,8 +195,9 @@ export function shrinkView(state, { now, period = 'week' }) {
   const comparedWith = inProgress
     ? p === 'day' ? 'yesterday up to the same time' : 'the same days of last week'
     : p === 'day' ? 'the day before' : 'the week before';
-  const shrink = compareMoney(sr.totals.shrinkCents, sr.previousTotals.shrinkCents);
-  const lost = compareMoney(sr.totals.lostSalesCents, sr.previousTotals.lostSalesCents);
+  // The amounts are everything booked; the change compares like for like.
+  const shrink = { ...compareMoney(sr.totals.shrinkCents, sr.previousTotals.shrinkCents), ...changeOnly(sr.comparison.shrinkCents) };
+  const lost = { ...compareMoney(sr.totals.lostSalesCents, sr.previousTotals.lostSalesCents), ...changeOnly(sr.comparison.lostSalesCents) };
   const tz = storeTimeZone(state.store);
   return {
     period: p === 'day' ? (offset ? 'yesterday' : 'today') : offset ? 'last week' : 'this week so far',
@@ -201,6 +205,8 @@ export function shrinkView(state, { now, period = 'week' }) {
     to: inProgress ? formatLocal(now, tz) : formatLocal(new Date(Date.parse(sr.range.end) - 1), tz),
     daysCounted: Math.max(1, Math.ceil(elapsed / MS_PER_DAY)),
     comparedWith,
+    // While today runs, the change leaves out its markdown walk on both sides (the amounts include it).
+    changeLeavesOut: inProgress ? "today's markdown walk and the matching day's, until today is over" : null,
     shrinkAtCost: shrink,
     lostSales: lost,
     recovered: money(sr.totals.recoveredCents),

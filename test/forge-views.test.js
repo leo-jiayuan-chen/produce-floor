@@ -59,6 +59,8 @@ test('a week in progress is compared with the same days of last week', () => {
   assert.equal(full.comparedWith, 'the week before');
   // Same-days figure for last week is part of last week's full total.
   assert.ok(week.shrinkAtCost.before.cents <= full.shrinkAtCost.now.cents);
+  assert.match(week.changeLeavesOut, /markdown walk/);
+  assert.equal(full.changeLeavesOut, null);
   assert.equal(shrinkView(s, { now: NOW, period: 'day' }).period, 'today');
 });
 
