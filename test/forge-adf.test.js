@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDemoStore } from '../src/domain/seed.js';
-import { adfToText, askForInfoComment, clockTime, decisionComment, triageComment } from '../src/forge/adf.js';
+import { adfToText, askForInfoComment, clockTime, decisionComment, JIRA_PRIORITY, triageComment } from '../src/forge/adf.js';
 import { SAMPLE_FIELDS, sampleReports } from '../src/forge/samples.js';
 
 const NOW = '2026-12-02T03:15:00.000Z';
@@ -57,4 +57,31 @@ test('a decision note states the money when stock was booked', () => {
   const body = flat(decisionComment({ label: 'Value bag', byName: 'Priya Nair', via: 'on the floor map', ledgerEntry: { recoveredCents: 796, shrinkCents: 104 } }));
   assert.equal(body.trim(), 'Value bag by Priya Nair on the floor map: recovered $7.96, $1.04 shrink at cost');
   assert.equal(flat(decisionComment({ label: 'Mop + sign', byName: 'Josh', via: 'in Rovo', ledgerEntry: null })).trim(), 'Mop + sign by Josh in Rovo');
+});
+
+// Round 2 mutation tests (test/MUTATIONS.md, rows 64-214).
+
+test('a dump note does not claim money recovered', () => {
+  const body = flat(decisionComment({ label: 'Dump', byName: 'Priya Nair', via: 'on the floor map', ledgerEntry: { recoveredCents: 0, shrinkCents: 1488 } }));
+  assert.equal(body.trim(), 'Dump by Priya Nair on the floor map: $14.88 shrink at cost');
+});
+
+test('the triage note: two hours reads as 2 h, a hazard has no money line, a possible duplicate is named', () => {
+  const ctx = { store: data.store, staff: data.staff, suggestion: 'Dump', assignedInJira: false };
+  const straw = samples.find((r) => r.productId === 'strawberry');
+  assert.match(flat(triageComment({ ...straw, slaMinutes: 120 }, ctx)), /\(2 h\)/);
+  assert.match(flat(triageComment({ ...straw, duplicateOf: 'PF-3' }, ctx)), /Possible duplicate of PF-3/);
+  assert.doesNotMatch(flat(triageComment(straw, ctx)), /Possible duplicate/);
+  const hazard = samples.find((r) => r.type === 'hazard');
+  assert.equal(hazard.atRiskCents, 0);
+  assert.doesNotMatch(flat(triageComment(hazard, { ...ctx, suggestion: 'Mop + sign' })), /At risk|Lost sales/);
+});
+
+test('priorities map to the Jira priority names', () => {
+  assert.deepEqual({ ...JIRA_PRIORITY }, { P1: 'Highest', P2: 'High', P3: 'Medium', P4: 'Low' });
+});
+
+test('headings end their line like paragraphs', () => {
+  const doc = { type: 'doc', content: [{ type: 'heading', content: [{ type: 'text', text: 'Strawberries' }] }, { type: 'paragraph', content: [{ type: 'text', text: '6 punnets' }] }] };
+  assert.equal(adfToText(doc), 'Strawberries\n6 punnets\n');
 });

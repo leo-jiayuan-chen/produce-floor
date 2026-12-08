@@ -97,3 +97,305 @@ Survivors from rows 24-32:
 - 30: a sold-out shelf is always faced within the gap SLA, well before the
   next 06:00 delivery, so the `faced < expectedDeliveryAt` test never fails in
   the seed.
+
+## Round 2 (forge layer)
+
+12/8. Rows 64-214 are small changes to `src/forge`, the layer between the
+domain code and Forge: reading a request (`parse.js`), the portal panel, KVS
+chunking, the Rovo actions, the read models (`views.js`), decisions
+(`ops.js`, `decide.js`), the Jira comments (`adf.js`), the Jira trigger,
+locks and storage, the resolvers and the Jira REST helpers. Each change was
+applied on its own and the tests run with it in place, then the file was
+restored, as in round 1. The first run used the suite as it stood at
+13675e5; every row that survived it and mattered got a test, and a second
+run with the new tests confirmed the kill. Only the `forge-*` test files
+import `src/forge`, so the first run used them alone from row 115 on, and
+the second run throughout; the verdicts are the same as with the full suite,
+the runs shorter. A run that never finishes counts as killed (90 s limit).
+The whole suite is now 307 tests: 306 pass and one is a `todo` for the bug
+below.
+
+Before this round, trigger, decide, storage, resolvers, jira and actions
+had no tests at all: they import `@forge/api` and `@forge/kvs`. The new test
+files swap both packages for in-memory fakes with `mock.module`
+(`test/helpers/forge-fakes.js`): a KVS that honours `FAIL_IF_EXISTS`,
+`limit` and cursors, and a small Jira with issues, properties, comments,
+transitions, priorities, permissions per caller (the app has all of them, the
+signed-in user only those a test gives), and paged project and service desk
+lists. `@forge/resolver` is the real package. `mock.module` needs
+`--experimental-test-module-mocks` (Node 22.3 and later); `npm test` and
+`npm run coverage` now pass it, and the 240 existing tests pass with it.
+Tests that depend on the clock fix `Date` with `mock.timers` at Wed 2 Dec
+14:15 Sydney, the same moment the other forge tests use.
+
+| File | Tried | Killed by the old suite | Killed by an added test | Survived |
+|------|-------|-------------------------|-------------------------|----------|
+| `forge/parse.js` | 28 | 15 | 12 | 1 |
+| `forge/panel.js` | 1 | 1 | 0 | 0 |
+| `forge/chunks.js` | 6 | 3 | 3 | 0 |
+| `forge/actions.js` | 19 | 0 | 19 | 0 |
+| `forge/views.js` | 18 | 4 | 14 | 0 |
+| `forge/ops.js` | 9 | 2 | 6 | 1 |
+| `forge/adf.js` | 7 | 0 | 7 | 0 |
+| `forge/trigger.js` | 19 | 1 | 18 | 0 |
+| `forge/decide.js` | 11 | 0 | 11 | 0 |
+| `forge/storage.js` | 14 | 1 | 13 | 0 |
+| `forge/resolvers.js` | 7 | 0 | 7 | 0 |
+| `forge/jira.js` | 12 | 0 | 12 | 0 |
+| **all** | 151 | 27 | 122 | 2 |
+
+| # | File | Mutation | Change | Killed by | Result |
+|---|------|----------|--------|-----------|--------|
+| 64 | `forge/parse.js` | Decimal comma not read | `Number(String(v).replace(',', '.'))` → `Number(String(v))` | an explicit grade and a decimal quantity win over word hints | killed (1 failing) |
+| 65 | `forge/parse.js` | Stored panel fields without a key kept | `.filter((f) => f && f.key)` → `.filter((f) => f)` | a submitted panel value reads the same as a plain one | killed (1 failing) |
+| 66 | `forge/parse.js` | Panel quantity left as text | `if (report.qty !== undefined) report.qty = num(report.qty);` → (deleted) | panel values are coerced and fill the zone from the product | killed (1 failing) |
+| 67 | `forge/parse.js` | Panel facings left as text | `if (report.facingsEmpty !== undefined) report.facingsEmpty = num(report.facingsEmpty);` → (deleted) | a facings count stored as text is read as a number | killed (1 failing; test added after this survived the first run) |
+| 68 | `forge/parse.js` | Panel zone not filled from the product | `if (report.productId && !report.zoneId) report.zoneId =` → `if (false) report.zoneId =` | panel values are coerced and fill the zone from the product | killed (1 failing) |
+| 69 | `forge/parse.js` | Hazard text keeps a product | `if (product && report.type !== 'hazard') report.productId = product.id;` → `if (product) report.productId = product.id;` | a hazard sits where the reporter says, not where a product it mentions is sold | killed (1 failing; test added after this survived the first run) |
+| 70 | `forge/parse.js` | Zone words win over the product zone | `report.zoneId = product && report.type !== 'hazard' ? product.zoneId : (zoneId ?? product?.zoneId);` → `report.zoneId = zoneId ?? product?.zoneId;` | damaged stock is filed under the product's own zone, wherever it was found | killed (1 failing; test added after this survived the first run) |
+| 71 | `forge/parse.js` | Hazard zone taken from a product before the place named | `(zoneId ?? product?.zoneId)` → `(product?.zoneId ?? zoneId)` | a hazard sits where the reporter says, not where a product it mentions is sold | killed (1 failing; test added after this survived the first run) |
+| 72 | `forge/parse.js` | Explicit "grade x" ignored | `const g = /\bgrade\s*([abc])\b/.exec(t);` → `const g = null;` | an explicit grade and a decimal quantity win over word hints | killed (1 failing) |
+| 73 | `forge/parse.js` | Pack size read as the quantity | `.exec(t.replace(/\b\d+\s*g\b/g, ''))` → `.exec(t)` | pack sizes in product names are not read as the quantity | killed (1 failing) |
+| 74 | `forge/parse.js` | Facings count not read from text | `if (f) report.facingsEmpty = Number(f[1]);` → (deleted) | gaps, price tags and hazards each get their own fields | killed (1 failing) |
+| 75 | `forge/parse.js` | "No price tag" read as wrong price | `report.issue = /\b(missing\|no (price\|tag\|label\|ticket)\|without a (price\|tag\|label))\b/.test(t)` → `report.issue = /\b(missing)\b/.test(t)` | gaps, price tags and hazards each get their own fields | killed (1 failing) |
+| 76 | `forge/parse.js` | "Spilt"/"smashed" not a spill | `: /\b(spill\|spilt\|spilled\|smashed\|split open)\b/.test(t)` → `: /\b(spill)\b/.test(t)` | hazard kinds: spilt is a spill, broken glass is just a hazard | killed (1 failing; test added after this survived the first run) |
+| 77 | `forge/parse.js` | Unknown hazard read as wet floor | `: 'other';` → `: 'wet_floor';` | hazard kinds: spilt is a spill, broken glass is just a hazard | killed (1 failing; test added after this survived the first run) |
+| 78 | `forge/parse.js` | Unknown type also asks for zone and product | `missing.push('what happened (damaged stock, empty gap, price tag or hazard)'); ⏎ return missing;` → `missing.push('what happened (damaged stock, empty gap, price tag or hazard)');` | vague text lists what is missing in plain words | killed (1 failing) |
+| 79 | `forge/parse.js` | Hazard asks for a product | `if (report.type !== 'hazard' && (!report.productId` → `if ((!report.productId` | gaps, price tags and hazards each get their own fields; vague text lists what is missing in plain words (+1 more) | killed (3 failing) |
+| 80 | `forge/parse.js` | Zero quantity passes the plain check | `report.qty > 0)) missing.push('how much (quantity)');` → `report.qty >= 0)) missing.push('how much (quantity)');` | the plain questions hold at the edges: no quantity, and 1 to 50 facings | killed (1 failing; test added after this survived the first run) |
+| 81 | `forge/parse.js` | Quantity cap exclusive | `report.qty > maxReportQty(unit)` → `report.qty >= maxReportQty(unit)` | a quantity too big for one report is asked again, not triaged | killed (1 failing) |
+| 82 | `forge/parse.js` | Part items allowed | `\|\| (unit !== 'kg' && !Number.isInteger(report.qty))` → (deleted) | a quantity too big for one report is asked again, not triaged | killed (1 failing) |
+| 83 | `forge/parse.js` | Facings cap exclusive | `report.facingsEmpty <= MAX_FACINGS))` → `report.facingsEmpty < MAX_FACINGS))` | the plain questions hold at the edges: no quantity, and 1 to 50 facings | killed (1 failing; test added after this survived the first run) |
+| 84 | `forge/parse.js` | Zero facings passes the plain check | `report.facingsEmpty > 0 && report.facingsEmpty <= MAX_FACINGS))` → `report.facingsEmpty >= 0 && report.facingsEmpty <= MAX_FACINGS))` | the plain questions hold at the edges: no quantity, and 1 to 50 facings | killed (1 failing; test added after this survived the first run) |
+| 85 | `forge/parse.js` | Technical validation messages added to plain ones | `if (missing.length === 0) {` → `if (true) {` | pack sizes in product names are not read as the quantity; vague text lists what is missing in plain words (+1 more) | killed (3 failing) |
+| 86 | `forge/parse.js` | Incomplete panel returned without the text | `if (fromPanel && fromPanel.missing.length === 0) return` → `if (fromPanel) return` | the panel wins, and text only fills what the panel left out | killed (1 failing) |
+| 87 | `forge/parse.js` | Text wins over the panel | `const merged = { ...fromText.report, ...fromPanel.report };` → `const merged = { ...fromPanel.report, ...fromText.report };` | the panel marker alone is enough to read the panel, even with no zone picked; with a half-filled panel the panel wins field by field, and a different type drops the text's own details | killed (2 failing; test added after this survived the first run) |
+| 88 | `forge/parse.js` | Text fields dropped even when types agree | `if (fromPanel.report.type && fromText.report.type !== fromPanel.report.type) {` → `if (fromPanel.report.type) {` | the panel wins, and text only fills what the panel left out | killed (1 failing) |
+| 89 | `forge/parse.js` | Text quantity kept on a clashing type | `for (const k of ['grade', 'qty', 'issue', 'kind', 'facingsEmpty'])` → `for (const k of ['grade', 'issue', 'kind', 'facingsEmpty'])` | with a half-filled panel the panel wins field by field, and a different type drops the text's own details | killed (1 failing; test added after this survived the first run) |
+| 90 | `forge/parse.js` | Product name ties go to the last one | `term.length > best.len` → `term.length >= best.len` | — | **survived** (ties are rare and the order between them is arbitrary; see the notes) |
+| 91 | `forge/parse.js` | Generic last word ("apples") picks a product | `if (!['apples', 'pears', 'tomatoes', 'onions', 'potatoes', 'lettuce', 'leaves', 'mix', 'quarter'].includes(last)) terms.add(last);` → `terms.add(last);` | a generic word like "apples" does not pick one product out of several | killed (1 failing; test added after this survived the first run) |
+| 92 | `forge/panel.js` | Portal id compared without string conversion | `return String(portalId) === String(config.serviceDeskId);` → `return portalId === config.serviceDeskId;` | after set-up it shows only on that project's portal | killed (1 failing) |
+| 93 | `forge/chunks.js` | Raw bytes measured, not the stored form | `Buffer.byteLength(JSON.stringify(s), 'utf8')` → `Buffer.byteLength(s, 'utf8')` | the demo history fits in a few chunks under the KVS limit; quotes count twice: a piece of quotes stays under the cap once escaped | killed (2 failing) |
+| 94 | `forge/chunks.js` | Low surrogate treated as a half pair | `last >= 0xd800 && last <= 0xdbff` → `last >= 0xd800 && last <= 0xdfff` | no piece starts or ends inside a surrogate pair, at any cap | killed (1 failing; test added after this survived the first run) |
+| 95 | `forge/chunks.js` | Lone half pair steps back to nothing | `end = end - i > 1 ? end - 1 : end + 1;` → `end = end - 1;` | the suite hangs (chunks: a lone half pair loops forever) | killed (timeout) |
+| 96 | `forge/chunks.js` | No minimum piece size | `if (!(maxBytes >= 4)) throw new RangeError('maxBytes must be at least 4'); ⏎` → (deleted) | a piece size too small to hold any text is refused, not looped on | killed (1 failing; test added after this survived the first run) |
+| 97 | `forge/chunks.js` | Chunk size over the KVS cap | `export const CHUNK_BYTES = 200 * 1024;` → `export const CHUNK_BYTES = 300 * 1024;` | every stored piece of the demo history fits the real 240 KiB KVS value cap | killed (1 failing; test added after this survived the first run) |
+| 98 | `forge/chunks.js` | joinJson accepts non-strings | `if (!Array.isArray(chunks) \|\| chunks.some((c) => typeof c !== 'string')) {` → `if (!Array.isArray(chunks)) {` | empty and invalid input | killed (1 failing) |
+| 99 | `forge/actions.js` | Inputs under payload.inputs ignored | `payload?.[name] ?? payload?.inputs?.[name]` → `payload?.[name]` | the shrink period takes the words people use | killed (1 failing; test added after this survived the first run) |
+| 100 | `forge/actions.js` | Inputs not trimmed | `return typeof v === 'string' ? v.trim() \|\| undefined : v;` → `return v;` | a decision in everyday words is recorded for the right item, by the linked person; problems come back as an error the agent can read out | killed (2 failing; test added after this survived the first run) |
+| 101 | `forge/actions.js` | Default period last week | `(input(payload, 'period') ?? 'this_week')` → `(input(payload, 'period') ?? 'last_week')` | the shrink period takes the words people use | killed (1 failing; test added after this survived the first run) |
+| 102 | `forge/actions.js` | Period words with spaces not joined | `.toLowerCase().trim().replace(/[\s-]+/g, '_'); ⏎ const PERIODS` → `.toLowerCase().trim(); ⏎ const PERIODS` | the shrink period takes the words people use | killed (1 failing; test added after this survived the first run) |
+| 103 | `forge/actions.js` | today maps to the week | `today: 'day', day: 'day'` → `today: 'week', day: 'day'` | the shrink period takes the words people use | killed (1 failing; test added after this survived the first run) |
+| 104 | `forge/actions.js` | last_week maps to this week | `last_week: 'last_week', previous_week` → `last_week: 'week', previous_week` | the shrink period takes the words people use | killed (1 failing; test added after this survived the first run) |
+| 105 | `forge/actions.js` | previous_week maps to this week | `previous_week: 'last_week' }` → `previous_week: 'week' }` | the shrink period takes the words people use | killed (1 failing; test added after this survived the first run) |
+| 106 | `forge/actions.js` | Unknown period accepted | `if (!period) return { error:` → `if (false) return { error:` | the shrink period takes the words people use | killed (1 failing; test added after this survived the first run) |
+| 107 | `forge/actions.js` | Decision not lower-cased | `input(payload, 'decision')?.toLowerCase().replace(/[\s-]+/g, '_')` → `input(payload, 'decision')?.replace(/[\s-]+/g, '_')` | a decision in everyday words is recorded for the right item, by the linked person | killed (1 failing; test added after this survived the first run) |
+| 108 | `forge/actions.js` | Decision spaces not joined | `?.toLowerCase().replace(/[\s-]+/g, '_'); ⏎ if (!ref)` → `?.toLowerCase(); ⏎ if (!ref)` | a decision in everyday words is recorded for the right item, by the linked person; out of stock parks a gap and says until when; a hazard closes with no money lines; binned is a dump | killed (2 failing; test added after this survived the first run) |
+| 109 | `forge/actions.js` | Batch ids sent to the report path | `if (/^B-/i.test(ref))` → `if (false)` | a batch from the markdown list is acted on through the same action | killed (1 failing; test added after this survived the first run) |
+| 110 | `forge/actions.js` | Rovo principal ignored | `context?.principal?.accountId ?? payload?.context` → `payload?.context` | a decision in everyday words is recorded for the right item, by the linked person | killed (1 failing; test added after this survived the first run) |
+| 111 | `forge/actions.js` | Money read from a missing ledger entry | `...(out.ledgerEntry ⏎ ? {` → `...(true ⏎ ? {` | out of stock parks a gap and says until when; a hazard closes with no money lines; binned is a dump; the reply says whether Jira was updated | killed (2 failing; test added after this survived the first run) |
+| 112 | `forge/actions.js` | Waiting-until time dropped | `...(out.report.expectedDeliveryAt ? { waitingUntil` → `...(false ? { waitingUntil` | out of stock parks a gap and says until when; a hazard closes with no money lines; binned is a dump | killed (1 failing; test added after this survived the first run) |
+| 113 | `forge/actions.js` | "50% off" maps to 30% | `'50%_off': 'markdown50'` → `'50%_off': 'markdown30'` | a decision in everyday words is recorded for the right item, by the linked person | killed (1 failing; test added after this survived the first run) |
+| 114 | `forge/actions.js` | "out of stock" maps to restock | `out_of_stock: 'out_until_delivery'` → `out_of_stock: 'restock'` | out of stock parks a gap and says until when; a hazard closes with no money lines; binned is a dump | killed (1 failing; test added after this survived the first run) |
+| 115 | `forge/actions.js` | "binned" maps to done | `binned: 'dump'` → `binned: 'done'` | out of stock parks a gap and says until when; a hazard closes with no money lines; binned is a dump | killed (1 failing; test added after this survived the first run) |
+| 116 | `forge/actions.js` | Action errors thrown, not returned | `console.warn(`${name} failed: ${e.message}`); ⏎ return { error: e.message };` → `throw e;` | problems come back as an error the agent can read out | killed (1 failing; test added after this survived the first run) |
+| 117 | `forge/actions.js` | Jira failure reported as success | `jira: out.sync ? (out.sync.error ?` → `jira: out.sync ? (false ?` | the reply says whether Jira was updated | killed (1 failing; test added after this survived the first run) |
+| 118 | `forge/views.js` | Exactly 10 min left is not "soon" | `left <= 10 ? 'soon' : 'ok'` → `left < 10 ? 'soon' : 'ok'` | ten minutes or less is soon; overdue counts the minutes past | killed (1 failing; test added after this survived the first run) |
+| 119 | `forge/views.js` | Overdue minutes negative | `late: -left` → `late: left` | ten minutes or less is soon; overdue counts the minutes past | killed (1 failing; test added after this survived the first run) |
+| 120 | `forge/views.js` | Least urgent first | `rankOf(a) - rankOf(b) \|\|` → `rankOf(b) - rankOf(a) \|\|` | within a priority, the report due first comes first | killed (1 failing; test added after this survived the first run) |
+| 121 | `forge/views.js` | Latest due first within a priority | `dueOf(a) - dueOf(b) \|\|` → `dueOf(b) - dueOf(a) \|\|` | within a priority, the report due first comes first | killed (1 failing; test added after this survived the first run) |
+| 122 | `forge/views.js` | Waiting gaps dropped from the live list | `state.reports.filter((r) => isUnresolved(r)).sort(byUrgency)` → `state.reports.filter((r) => isOpen(r)).sort(byUrgency)` | a gap parked until the delivery stays on the floor as waiting, not open | killed (1 failing; test added after this survived the first run) |
+| 123 | `forge/views.js` | Ambiguous zone word picks the first zone | `(ranked.length === 1 \|\| ranked[0].n > ranked[1].n)` → `(ranked.length >= 1)` | a word several zones share asks back instead of guessing | killed (1 failing; test added after this survived the first run) |
+| 124 | `forge/views.js` | Last day read off by one | `item.daysRemaining === 0 ? 'Last day on shelf'` → `item.daysRemaining === 1 ? 'Last day on shelf'` | a markdown row on its last day says so | killed (1 failing; test added after this survived the first run) |
+| 125 | `forge/views.js` | Last week ends on Monday 00:00 | `formatLocal(new Date(Date.parse(sr.range.end) - 1), tz)` → `formatLocal(new Date(Date.parse(sr.range.end)), tz)` | last week runs Monday to Sunday night; empty shelves show their lost sales and how many | killed (1 failing; test added after this survived the first run) |
+| 126 | `forge/views.js` | Days counted rounds down | `Math.max(1, Math.ceil(elapsed / MS_PER_DAY))` → `Math.max(1, Math.floor(elapsed / MS_PER_DAY))` | a week in progress is compared with the same days of last week | killed (1 failing) |
+| 127 | `forge/views.js` | Comparison wording swapped | `p === 'day' ? 'yesterday up to the same time'` → `p !== 'day' ? 'yesterday up to the same time'` | a week in progress is compared with the same days of last week | killed (1 failing) |
+| 128 | `forge/views.js` | Last week not offset | `['last_week', 'last week', 'previous_week'].includes(period) ? -1 : 0` → `['last_week', 'last week', 'previous_week'].includes(period) ? 0 : 0` | a week in progress is compared with the same days of last week | killed (1 failing) |
+| 129 | `forge/views.js` | Lost-sales-only reasons dropped | `.filter((r) => r.shrinkCents > 0 \|\| r.lostSalesCents > 0)` → `.filter((r) => r.shrinkCents > 0)` | last week runs Monday to Sunday night; empty shelves show their lost sales and how many | killed (1 failing; test added after this survived the first run) |
+| 130 | `forge/views.js` | Gap count not shown for lost-sales reasons | `count: r.count \|\| r.gapCount` → `count: r.count` | last week runs Monday to Sunday night; empty shelves show their lost sales and how many | killed (1 failing; test added after this survived the first run) |
+| 131 | `forge/views.js` | Waiting items counted open in zones | `const open = zi.filter((i) => i.status === 'open');` → `const open = zi;` | a gap parked until the delivery stays on the floor as waiting, not open | killed (1 failing; test added after this survived the first run) |
+| 132 | `forge/views.js` | Waiting KPI always zero | `waiting: items.filter((i) => i.status === 'waiting').length` → `waiting: 0` | a gap parked until the delivery stays on the floor as waiting, not open | killed (1 failing; test added after this survived the first run) |
+| 133 | `forge/views.js` | Zone open count includes waiting | `const open = items.filter(isOpen);` → `const open = items;` | a gap parked until the delivery stays on the floor as waiting, not open | killed (1 failing; test added after this survived the first run) |
+| 134 | `forge/views.js` | Project not passed to the floor page | `project: config.projectKey ? {` → `project: false ? {` | only an admin of a project can connect it; its portal is found on a later page; the floor page is told which project it is connected to | killed (2 failing; test added after this survived the first run) |
+| 135 | `forge/views.js` | Markdown zone filter dropped | `items = items.filter((i) => i.zoneId === z.id);` → (deleted) | the markdown list totals the rows and filters by zone | killed (1 failing) |
+| 136 | `forge/ops.js` | Ref not trimmed | `String(ref).trim().toUpperCase()` → `String(ref).toUpperCase()` | a ref typed with spaces still finds the report; a done report offers no decisions | killed (1 failing; test added after this survived the first run) |
+| 137 | `forge/ops.js` | Done report still offers decisions | `if (!report \|\| !isUnresolved(report)) return [];` → `if (!report) return [];` | a ref typed with spaces still finds the report; a done report offers no decisions | killed (1 failing; test added after this survived the first run) |
+| 138 | `forge/ops.js` | Out-until-delivery recommendation not first | `const keys = first === 'restock' ? ['restock', 'out_until_delivery'] : ['out_until_delivery', 'restock'];` → `const keys = ['restock', 'out_until_delivery'];` | a gap with nothing left suggests waiting for the delivery first | killed (1 failing; test added after this survived the first run) |
+| 139 | `forge/ops.js` | Ledger entry loses the Jira key | `if (report.issueKey) ledgerEntry.issueKey = report.issueKey;` → (deleted) | closing a request in Jira books the stock once, and the entry survives a demo reload; a write-off decided in the app lands in the ledger (+1 more) | killed (3 failing; test added after this survived the first run) |
+| 140 | `forge/ops.js` | Decision not recorded on the report | `next.decision = chosen.key;` → (deleted) | closing a request in Jira books the stock once, and the entry survives a demo reload; a gap closed in Jira counts as restocked, even when the app suggested waiting for the delivery (+1 more) | killed (3 failing; test added after this survived the first run) |
+| 141 | `forge/ops.js` | Batch recommendation not offered when outside the options | `if (!keys.includes(rec)) keys.unshift(rec);` → (deleted) | — | **survived** (equivalent in this data; see the notes) |
+| 142 | `forge/ops.js` | Acting staff is whoever is first on shift | `on.find((e) => e.member.role === 'lead') ?? on[0]` → `on[0]` | with team members listed first on shift, the lead is still the one recorded | killed (1 failing; test added after this survived the first run) |
+| 143 | `forge/ops.js` | Chosen decision ignored | `const chosen = decision ? options.find((o) => o.key === decision) : options[0]; ⏎ if (!chosen) {` → `const chosen = options[0]; ⏎ if (!chosen) {` | grade C damage can only be dumped and books the full cost as shrink; acting on a suspected duplicate as a report of its own clears the duplicate link (+1 more) | killed (3 failing) |
+| 144 | `forge/ops.js` | Empty batches kept | `.filter((b) => b.qty > 0);` → (deleted) | acting on a markdown batch writes a ledger entry and takes the batch off the list | killed (1 failing) |
+| 145 | `forge/adf.js` | No line break after a heading | `['paragraph', 'heading', 'blockquote', 'codeBlock']` → `['paragraph', 'blockquote', 'codeBlock']` | headings end their line like paragraphs | killed (1 failing; test added after this survived the first run) |
+| 146 | `forge/adf.js` | 120 min SLA shown in minutes | `report.slaMinutes >= 120 ?` → `report.slaMinutes > 120 ?` | the triage note: two hours reads as 2 h, a hazard has no money line, a possible duplicate is named | killed (1 failing; test added after this survived the first run) |
+| 147 | `forge/adf.js` | Zero money shown in the triage note | `const money = report.atRiskCents > 0` → `const money = report.atRiskCents >= 0` | the triage note: two hours reads as 2 h, a hazard has no money line, a possible duplicate is named | killed (1 failing; test added after this survived the first run) |
+| 148 | `forge/adf.js` | Possible duplicate not in the triage note | `report.duplicateOf ? para(strong('Possible duplicate of ')` → `false ? para(strong('Possible duplicate of ')` | the triage note: two hours reads as 2 h, a hazard has no money line, a possible duplicate is named | killed (1 failing; test added after this survived the first run) |
+| 149 | `forge/adf.js` | "recovered $0.00" shown for a dump | `if (ledgerEntry.recoveredCents > 0) money.push` → `if (ledgerEntry.recoveredCents >= 0) money.push` | a dump note does not claim money recovered; closing a request in Jira books the stock once, and the entry survives a demo reload | killed (2 failing; test added after this survived the first run) |
+| 150 | `forge/adf.js` | P1 set as High in Jira | `P1: 'Highest', P2: 'High'` → `P1: 'High', P2: 'High'` | priorities map to the Jira priority names; a request with the panel filled in is triaged once and written back to Jira | killed (2 failing; test added after this survived the first run) |
+| 151 | `forge/adf.js` | P4 set as Lowest in Jira | `P4: 'Low'` → `P4: 'Lowest'` | priorities map to the Jira priority names | killed (1 failing; test added after this survived the first run) |
+| 152 | `forge/trigger.js` | Events from other projects triaged | `String(issue?.fields?.project?.id ?? '') === String(config.projectId)` → `String(issue?.fields?.project?.id ?? '') !== String(config.projectId)` | a request with the panel filled in is triaged once and written back to Jira; a linked team member is assigned in Jira, and a priority off the request screen is still set (+16 more) | killed (18 failing; test added after this survived the first run) |
+| 153 | `forge/trigger.js` | Deleted requests ignored | `if (event.eventType === 'avi:jira:deleted:issue') return onDeleted(event);` → (deleted) | deleting a request takes an open report off the floor; a closed one stays as it was | killed (1 failing; test added after this survived the first run) |
+| 154 | `forge/trigger.js` | Repeated created event writes Jira again | `if (existing?.jira) return;` → (deleted) | a request with the panel filled in is triaged once and written back to Jira | killed (1 failing; test added after this survived the first run) |
+| 155 | `forge/trigger.js` | Panel read only once | `for (let i = 0; i < 3; i++) {` → `for (let i = 0; i < 1; i++) {` | a panel value Jira writes just after the issue is still read | killed (1 failing; test added after this survived the first run) |
+| 156 | `forge/trigger.js` | Created and commented take different locks | `await withLock(`t:${key}`, async () => { ⏎ const existing` → `await withLock(`c:${key}`, async () => { ⏎ const existing` | a request missing details asks the reporter once, in public, and reads every reply together | killed (1 failing; test added after this survived the first run) |
+| 157 | `forge/trigger.js` | Comment on a request never asked about triages it | `if (asked?.status !== 'needs_info') return;` → (deleted) | a comment on a request the app never asked about does not triage it | killed (1 failing; test added after this survived the first run) |
+| 158 | `forge/trigger.js` | Earlier replies forgotten | `const replies = [...(asked.replies ?? []), reply]` → `const replies = [reply]` | a request missing details asks the reporter once, in public, and reads every reply together | killed (1 failing; test added after this survived the first run) |
+| 159 | `forge/trigger.js` | Same question asked again on every reply | `const same = before?.status === 'needs_info' &&` → `const same = false &&` | a request missing details asks the reporter once, in public, and reads every reply together | killed (1 failing; test added after this survived the first run) |
+| 160 | `forge/trigger.js` | Question to the reporter posted as internal | `{ internal: false }` → `{ internal: true }` | a request missing details asks the reporter once, in public, and reads every reply together | killed (1 failing; test added after this survived the first run) |
+| 161 | `forge/trigger.js` | Note says assigned when no account is linked | `const assignedInJira = Boolean(accountId) && jira.assignee === 'ok';` → `const assignedInJira = jira.assignee === 'ok';` | a request with the panel filled in is triaged once and written back to Jira | killed (1 failing; test added after this survived the first run) |
+| 162 | `forge/trigger.js` | One failed Jira step stops the rest | `await Promise.allSettled(steps.map(` → `await Promise.all(steps.map(` | a request with the panel filled in is triaged once and written back to Jira; a linked team member is assigned in Jira, and a priority off the request screen is still set (+15 more) | killed (17 failing; test added after this survived the first run) |
+| 163 | `forge/trigger.js` | Priority set by the P-name | `setPriority(key, JIRA_PRIORITY[report.priority])` → `setPriority(key, report.priority)` | a request with the panel filled in is triaged once and written back to Jira; a linked team member is assigned in Jira, and a priority off the request screen is still set (+1 more) | killed (3 failing; test added after this survived the first run) |
+| 164 | `forge/trigger.js` | Any status change closes the report | `if (issue.fields.status?.statusCategory?.key !== 'done') return;` → (deleted) | a status change that is not to done leaves the report open | killed (1 failing; test added after this survived the first run) |
+| 165 | `forge/trigger.js` | Cancelled request books stock | `if (closedWithoutWork(issue.fields)) {` → `if (false) {` | a request declined in Jira closes the report without booking stock | killed (1 failing; test added after this survived the first run) |
+| 166 | `forge/trigger.js` | Gap closed in Jira takes the default decision | `const decision = current.type === 'gap' ? 'restock' : undefined;` → `const decision = undefined;` | a gap closed in Jira counts as restocked, even when the app suggested waiting for the delivery | killed (1 failing; test added after this survived the first run) |
+| 167 | `forge/trigger.js` | Ledger entry not saved on a Jira close | `if (out.ledgerEntry) await saveLedgerEntry(out.ledgerEntry); ⏎ await saveReport({ ...out.report, closedIn` → `await saveReport({ ...out.report, closedIn` | closing a request in Jira books the stock once, and the entry survives a demo reload | killed (1 failing; test added after this survived the first run) |
+| 168 | `forge/trigger.js` | Jira close takes a different lock from the app | `withLock(`r:${key.toUpperCase()}`` → `withLock(`u:${key.toUpperCase()}`` | the app and a Jira close take the same lock per report, whatever case the ref is typed in | killed (1 failing; test added after this survived the first run) |
+| 169 | `forge/trigger.js` | Deleting a done request reopens its record | `if (!stored \|\| stored.status === 'done') return; ⏎ await saveReport({ ...stored, status: 'done', resolvedAt: new Date().toISOString(), resolution: 'deleted'` → `if (!stored) return; ⏎ await saveReport({ ...stored, status: 'done', resolvedAt: new Date().toISOString(), resolution: 'deleted'` | deleting a request takes an open report off the floor; a closed one stays as it was | killed (1 failing; test added after this survived the first run) |
+| 170 | `forge/trigger.js` | "Declined" books stock | `cancel\|declined\|` → `cancel\|` | a request closed as cancelled, declined, won't do or duplicate books nothing | killed (1 failing) |
+| 171 | `forge/decide.js` | One of the two permissions is enough | `if (!perms.ADD_COMMENTS \|\| !perms.TRANSITION_ISSUES)` → `if (!perms.ADD_COMMENTS && !perms.TRANSITION_ISSUES)` | acting on a Jira request needs both comment and move permission there | killed (1 failing; test added after this survived the first run) |
+| 172 | `forge/decide.js` | 404 from the permission check lets the user through | `e.status === 403 \|\| e.status === 404` → `e.status === 403` | acting on a Jira request needs both comment and move permission there | killed (1 failing; test added after this survived the first run) |
+| 173 | `forge/decide.js` | Permission check that cannot run blocks | `console.warn(`Permission check for ${issueKey} skipped: ${e.message}`); ⏎ return;` → `throw e;` | acting on a Jira request needs both comment and move permission there | killed (1 failing; test added after this survived the first run) |
+| 174 | `forge/decide.js` | No permission check | `if (peek?.issueKey) await assertCanWork(peek.issueKey);` → (deleted) | acting on a Jira request needs both comment and move permission there; a permission Jira lists as not held counts as not held | killed (2 failing; test added after this survived the first run) |
+| 175 | `forge/decide.js` | Permission check not awaited | `if (peek?.issueKey) await assertCanWork(peek.issueKey);` → `if (peek?.issueKey) assertCanWork(peek.issueKey);` | acting on a Jira request needs both comment and move permission there; a permission Jira lists as not held counts as not held | killed (2 failing; test added after this survived the first run) |
+| 176 | `forge/decide.js` | Report lock name keeps the case | `withLock(`r:${String(ref).trim().toUpperCase()}`` → `withLock(`r:${String(ref).trim()}`` | the app and a Jira close take the same lock per report, whatever case the ref is typed in | killed (1 failing; test added after this survived the first run) |
+| 177 | `forge/decide.js` | Ledger entry not saved | `if (o.ledgerEntry) await saveLedgerEntry(o.ledgerEntry);` → (deleted) | a write-off decided in the app lands in the ledger | killed (1 failing; test added after this survived the first run) |
+| 178 | `forge/decide.js` | Parked gap closes the Jira request | `close: out.report.status === 'done',` → `close: true,` | parking a Jira gap notes it but leaves the request open; restocking closes it | killed (1 failing; test added after this survived the first run) |
+| 179 | `forge/decide.js` | Batch lock per batch | `withLock('batches', async () => {` → `withLock(`b:${batchId}`, async () => {` | batch decisions take one shared lock and write the stock back | killed (1 failing; test added after this survived the first run) |
+| 180 | `forge/decide.js` | Batches not saved | `await saveBatches(out.batches);` → (deleted) | batch decisions take one shared lock and write the stock back | killed (1 failing; test added after this survived the first run) |
+| 181 | `forge/decide.js` | Jira failure after booking fails the decision | `sync.error = e.message;` → `throw e;` | the reply says whether Jira was updated; a Jira failure after the decision is booked comes back as a note, not an error | killed (2 failing; test added after this survived the first run) |
+| 182 | `forge/storage.js` | Lock not exclusive | `{ keyPolicy: 'FAIL_IF_EXISTS', ttl:` → `{ ttl:` | a request missing details asks the reporter once, in public, and reads every reply together; the app and a Jira close take the same lock per report, whatever case the ref is typed in (+2 more) | killed (4 failing; test added after this survived the first run) |
+| 183 | `forge/storage.js` | Lock lives an hour | `ttl: { value: 60, unit: 'SECONDS' }` → `ttl: { value: 60, unit: 'MINUTES' }` | a lock is held while the work runs, expires on its own, and is let go after, also on failure | killed (1 failing; test added after this survived the first run) |
+| 184 | `forge/storage.js` | Lock not released | `await kvs.delete(key).catch(() => {});` → (deleted) | the second created event for PF-1 waits for the lock forever (flows) | killed (the run never finishes; test added after this survived the first run) |
+| 185 | `forge/storage.js` | Lock released before the work finishes | `return await fn();` → `return fn();` | a lock is held while the work runs, expires on its own, and is let go after, also on failure | killed (1 failing; test added after this survived the first run) |
+| 186 | `forge/storage.js` | Lock wait never gives up | `if (Date.now() > until) throw` → `if (false) throw` | a held lock makes the next caller wait, then give up with a message | killed (the test hits its time limit; test added after this survived the first run) |
+| 187 | `forge/storage.js` | Only the first page of a prefix read | `} while (cursor);` → `} while (false);` | more than one page of live reports is read | killed (1 failing; test added after this survived the first run) |
+| 188 | `forge/storage.js` | Reload deletes Jira reports too | `.filter((e) => !e.value?.issueKey)` → `.filter((e) => true)` | closing a request in Jira books the stock once, and the entry survives a demo reload; a reload keeps Jira reports and their ledger entries, replaces the demo, and drops links into the old demo | killed (2 failing; test added after this survived the first run) |
+| 189 | `forge/storage.js` | Kept Jira reports keep stale demo links | `kept.map((r) => unlinkDemo(r, keptIds)).filter(Boolean)` → `[]` | a reload keeps Jira reports and their ledger entries, replaces the demo, and drops links into the old demo | killed (1 failing; test added after this survived the first run) |
+| 190 | `forge/storage.js` | Old history chunks never deleted | `if (old && old.gen !== gen) {` → `if (false) {` | a store built from an older seed version is rebuilt on first read, and its history cleared away; a reload keeps Jira reports and their ledger entries, replaces the demo, and drops links into the old demo | killed (2 failing; test added after this survived the first run) |
+| 191 | `forge/storage.js` | Old store version kept | `if (!meta \|\| meta.version !== VERSION) {` → `if (!meta) {` | a store built from an older seed version is rebuilt on first read, and its history cleared away | killed (1 failing; test added after this survived the first run) |
+| 192 | `forge/storage.js` | Torn read not retried | `if (chunks.some((c) => typeof c !== 'string')) continue;` → (deleted) | a history read torn by a reload is retried, and one that stays torn is reported plainly | killed (1 failing; test added after this survived the first run) |
+| 193 | `forge/storage.js` | unlinkDemo keeps a stale duplicate link | `if (dup) delete next.duplicateOf;` → (deleted) | after a reload, kept Jira reports drop links to demo reports that are gone | killed (1 failing) |
+| 194 | `forge/storage.js` | No config reads as undefined | `return (await kvs.get(CONFIG)) ?? {};` → `return await kvs.get(CONFIG);` | requests in other projects, or before any project is set up, are left alone; only an admin of a project can connect it; its portal is found on a later page (+1 more) | killed (3 failing; test added after this survived the first run) |
+| 195 | `forge/storage.js` | setConfig replaces instead of merging | `const next = { ...(await getConfig()), ...patch };` → `const next = { ...patch };` | linking moves an account to one team member; an unknown member is refused; settings patches merge, and no settings read as empty | killed (2 failing; test added after this survived the first run) |
+| 196 | `forge/resolvers.js` | Notes stripped for those who can browse | `if (config.projectId && !(await canBrowse(config.projectId)))` → `if (config.projectId && (await canBrowse(config.projectId)))` | what people wrote on requests only goes to those who can browse the project | killed (1 failing; test added after this survived the first run) |
+| 197 | `forge/resolvers.js` | Browse check fails open | `console.warn(`Browse check skipped: ${e.message}`); ⏎ return false;` → `console.warn(`Browse check skipped: ${e.message}`); ⏎ return true;` | what people wrote on requests only goes to those who can browse the project | killed (1 failing; test added after this survived the first run) |
+| 198 | `forge/resolvers.js` | Non-admin can connect a project | `if (!perms.ADMINISTER_PROJECTS) return { error: 'Only an admin of that project can connect it' };` → (deleted) | only an admin of a project can connect it; its portal is found on a later page | killed (1 failing; test added after this survived the first run) |
+| 199 | `forge/resolvers.js` | Desk id saved after the project changed | `if (serviceDeskId && now.projectId === config.projectId)` → `if (serviceDeskId)` | a desk found for a project that was switched meanwhile is not saved | killed (1 failing; test added after this survived the first run) |
+| 200 | `forge/resolvers.js` | Hidden panel still gets the catalog | `return show ? { show, ...(await loadCatalog()) } : { show };` → `return { show, ...(await loadCatalog()) };` | the portal finds its desk once and shows the panel only there | killed (1 failing; test added after this survived the first run) |
+| 201 | `forge/resolvers.js` | linkMe accepts an unknown staff id | `if (!state.staff.some((s) => s.id === staffId)) return { error: 'Unknown team member' };` → (deleted) | linking moves an account to one team member; an unknown member is refused | killed (1 failing; test added after this survived the first run) |
+| 202 | `forge/resolvers.js` | One account linked to two staff | `for (const [sid, acc] of Object.entries(map)) if (acc === ctx.accountId) delete map[sid];` → (deleted) | linking moves an account to one team member; an unknown member is refused | killed (1 failing; test added after this survived the first run) |
+| 203 | `forge/jira.js` | Listed permission counts as granted | `Boolean(out?.permissions?.[p]?.havePermission)` → `Boolean(out?.permissions?.[p])` | acting on a Jira request needs both comment and move permission there; a permission Jira lists as not held counts as not held (+2 more) | killed (4 failing; test added after this survived the first run) |
+| 204 | `forge/jira.js` | Permissions checked as the app | `const out = await call('Check permissions', path, { as: 'user' });` → `const out = await call('Check permissions', path);` | acting on a Jira request needs both comment and move permission there; a permission Jira lists as not held counts as not held (+2 more) | killed (4 failing; test added after this survived the first run) |
+| 205 | `forge/jira.js` | Issue permission checked on the project path | `const path = issueKey ⏎` → `const path = !issueKey ⏎` | acting on a Jira request needs both comment and move permission there; what people wrote on requests only goes to those who can browse the project (+1 more) | killed (3 failing; test added after this survived the first run) |
+| 206 | `forge/jira.js` | Service projects: first page only | `if (out?.isLast !== false \|\| values.length === 0) break;` → `break;` | every service project is listed, across pages | killed (1 failing; test added after this survived the first run) |
+| 207 | `forge/jira.js` | Service projects: page start not moved | `startAt += values.length;` → (deleted) | every service project is listed, across pages | killed (1 failing; test added after this survived the first run) |
+| 208 | `forge/jira.js` | Service desks: first page only | `if (out?.isLastPage !== false \|\| values.length === 0) break;` → `break;` | only an admin of a project can connect it; its portal is found on a later page | killed (1 failing; test added after this survived the first run) |
+| 209 | `forge/jira.js` | Service desks: page start not moved | `start += values.length;` → (deleted) | only an admin of a project can connect it; its portal is found on a later page | killed (1 failing; test added after this survived the first run) |
+| 210 | `forge/jira.js` | Priority not retried past the screen | `if (!(e instanceof JiraError) \|\| e.status !== 400) throw e; ⏎ await call('Set priority'` → `throw e; ⏎ await call('Set priority'` | a linked team member is assigned in Jira, and a priority off the request screen is still set | killed (1 failing; test added after this survived the first run) |
+| 211 | `forge/jira.js` | Panel marker alone not enough | `if (v.pd === 1 \|\| (typeof v.type` → `if ((typeof v.type` | the panel marker alone is enough to read the panel, even with no zone picked | killed (1 failing; test added after this survived the first run) |
+| 212 | `forge/jira.js` | HTTP errors ignored | `if (!res.ok) throw new JiraError(what, res.status, textBody);` → (deleted) | the reply says whether Jira was updated; a linked team member is assigned in Jira, and a priority off the request screen is still set (+3 more) | killed (5 failing; test added after this survived the first run) |
+| 213 | `forge/jira.js` | Missing property throws | `if (e instanceof JiraError && e.status === 404) return undefined;` → (deleted) | a request missing details asks the reporter once, in public, and reads every reply together; a comment on a request the app never asked about does not triage it | killed (2 failing; test added after this survived the first run) |
+| 214 | `forge/jira.js` | First transition taken, done or not | `(out?.transitions ?? []).find((x) => x.to?.statusCategory?.key === 'done')` → `(out?.transitions ?? [])[0]` | the reply says whether Jira was updated; parking a Jira gap notes it but leaves the request open; restocking closes it | killed (2 failing; test added after this survived the first run) |
+
+Survivors from rows 64-214:
+
+- 90: a tie between two product words of the same length goes to the first
+  product in the catalog. The only tie in the demo catalog is a bare
+  "spinach" (English Spinach or Baby Spinach bags); either reading is a
+  guess, so no test pins it.
+- 141: a markdown row's own recommendation is always one of the options the
+  disposition rules allow for it. Checked over a week of hourly markdown
+  lists from the demo store: never outside, so the `unshift` never runs. It
+  stays as a guard.
+
+What the first run showed:
+
+- The existing "panel wins" test never reached the merge: its clashing panel
+  was complete, so `reportFromRequest` returned before merging (87 and 89
+  survived). The new test uses a half-filled panel.
+- Nothing checked the order of `liveReports`, waiting gaps, the soon/overdue
+  edges, the ambiguous-zone fallback or the last-week range in `views.js`
+  (118-125, 129-134 survived); the handover test reads the domain's own
+  ordering, not this one.
+- The surrogate-pair test only used a 5-byte cap, where every piece is a
+  single character, so treating a low surrogate as a half pair (94)
+  survived; a 300 KiB `CHUNK_BYTES`, over the 240 KiB KVS cap, also passed
+  (97), because the old test measured pieces against `CHUNK_BYTES` itself.
+
+Bug found (left unfixed, test marked `todo`):
+
+- `src/forge/actions.js:65` sends any ref starting `B-` or `b-` to the batch
+  path, but `decideBatch` (`src/forge/ops.js:131`, and again at line 141)
+  compares batch ids exactly. `recordDecisionAction({ ref:
+  'b-2026-11-30-bok-choy' })` returns `{ error: "Batch b-2026-11-30-bok-choy
+  is not on today's markdown list" }`; it should record the decision for
+  `B-2026-11-30-bok-choy`, the way report refs are found whatever their
+  case. Fix: in `decideBatch`, find the item with
+  `i.batchId.toUpperCase() === String(batchId).trim().toUpperCase()` and use
+  `item.batchId` from then on (the batch map at line 141 and the messages).
+  Test: `forge-actions.test.js`, "a batch id typed in another case is still
+  found".
+
+Worth knowing, not a bug: a request the triage flags as a possible
+duplicate, closed in Jira as Done while its original is still open, is
+recorded as a duplicate and books no write-off (`onUpdated` takes the first
+decision, and for a suspected duplicate that is "Close as duplicate"). The
+new flow tests use products the demo's open samples do not, so they are not
+flagged.
+
+Tests added:
+
+- `forge-parse.test.js`: facings stored as text; a hazard sits where the
+  reporter says; damaged stock filed under the product's zone; spilt and
+  broken glass; the plain questions at their edges; a half-filled panel wins
+  field by field and a clashing type drops the text's details; "apples"
+  alone picks no product.
+- `forge-chunks.test.js`: caps too small to hold text are refused; no piece
+  starts or ends inside a surrogate pair at any cap; a lone emoji under a
+  tiny cap; every stored piece fits the real 240 KiB cap.
+- `forge-views.test.js`: soon and overdue edges; due-first order within a
+  priority; a parked gap stays on the floor as waiting; a shared zone word
+  asks back; last day on shelf; last week Monday to Sunday night and lost
+  sales by reason; the connected project.
+- `forge-ops.test.js`: the lead is recorded when team members are listed
+  first; refs with spaces, done reports; out-until-delivery first for an
+  empty gap; the decision and the Jira key on the ledger entry.
+- `forge-adf.test.js`: a dump note claims no recovery; 2 h, hazard and
+  duplicate lines of the triage note; the Jira priority names; headings.
+- `forge-flows.test.js` (new, fakes): triage written back once; a linked
+  member assigned and a priority off the screen still set; one failed Jira
+  step does not stop the rest; asking once, in public, and reading every
+  reply; comments on requests never asked about; other projects and no set-up;
+  a panel written late; the panel marker alone; closing in Jira books once
+  and survives a reload; non-done status changes; declined requests; gaps
+  closed in Jira; deleted requests; both permissions needed, a clear no
+  stops it, a check that cannot run does not; parking leaves the request
+  open; write-offs reach the ledger; a Jira failure after booking; shared
+  lock names for reports and batches.
+- `forge-storage.test.js` (new, fakes): a held lock times out with a
+  message; the lock is held during the work, has a short ttl and is let go
+  after; an old seed version is rebuilt; a reload keeps Jira reports and
+  ledger entries and drops links into the old demo; more than one page of
+  live reports; a torn history read; settings merge.
+- `forge-resolvers.test.js` (new, fakes): notes only for those who can
+  browse; only project admins connect a project, desk found on page two;
+  projects listed across pages; the panel shows only on its portal; a desk
+  for a switched project is not saved; linking accounts.
+- `forge-actions.test.js` (new, fakes): the period words; a decision in
+  everyday words, by the linked person; out of stock, mopped, binned; a
+  batch through the same action; errors as `{ error }`; the Jira line of the
+  reply; plus the `todo` bug test above.
+
+Not covered:
+
+- The fakes imitate Forge; they are not Forge. Lock expiry by ttl (the fake
+  records the ttl but never expires a key), two real invocations racing for
+  a lock, the exact event payloads Jira sends (`fields.project`,
+  `atlassianId`), how the real `route` encodes values, and where Rovo puts
+  action inputs are all as the code assumes them, not checked against the
+  platform.
+- Not mutated this round: `createProject` and its template fallback,
+  `priorityIdByName`'s fallback to the old priority list, `loadDemo`,
+  `loadCatalog`, `lifecycle.js`, `layout.js`, `intake.js`, `samples.js` and
+  the front ends under `static/` (still no unit tests).

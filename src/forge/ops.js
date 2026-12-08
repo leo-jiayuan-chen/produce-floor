@@ -128,16 +128,17 @@ export function decideReport(state, { ref, decision, by, at, ledgerId }) {
  */
 export function decideBatch(state, { batchId, decision, by, at, ledgerId }) {
   const list = markdownList({ batches: state.batches, products: state.products, now: at, store: state.store });
-  const item = list.find((i) => i.batchId === batchId);
+  const wanted = String(batchId ?? '').trim().toUpperCase();
+  const item = list.find((i) => i.batchId.toUpperCase() === wanted);
   if (!item) throw new RangeError(`Batch ${batchId} is not on today's markdown list`);
   const options = batchDecisions(state, item);
   const chosen = decision ? options.find((o) => o.key === decision) : options[0];
-  if (!chosen) throw new RangeError(`${decision} is not allowed for batch ${batchId}; choose ${options.map((o) => o.key).join(', ')}`);
+  if (!chosen) throw new RangeError(`${decision} is not allowed for batch ${item.batchId}; choose ${options.map((o) => o.key).join(', ')}`);
   const product = state.products.find((p) => p.id === item.productId);
   // A slow seller's markdown can be part of the batch; the rest stays on the shelf.
   const { ledgerEntry, left } = actOnMarkdownItem({
     item, product, option: optionFromKey(chosen.key), id: ledgerId, decidedBy: by, decidedAt: toIso(at), store: state.store,
   });
-  const batches = state.batches.map((b) => (b.batchId === batchId ? { ...b, qty: left } : b)).filter((b) => b.qty > 0);
+  const batches = state.batches.map((b) => (b.batchId === item.batchId ? { ...b, qty: left } : b)).filter((b) => b.qty > 0);
   return { ledgerEntry, batches, item, decision: chosen.key, label: chosen.label };
 }

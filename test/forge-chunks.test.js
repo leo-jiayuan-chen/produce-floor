@@ -39,3 +39,31 @@ test('empty and invalid input', () => {
   assert.throws(() => chunkString(5), TypeError);
   assert.throws(() => joinJson([1]), TypeError);
 });
+
+test('a piece size too small to hold any text is refused, not looped on', { timeout: 5000 }, () => {
+  assert.throws(() => chunkString('abc', Number.NaN), RangeError);
+  assert.throws(() => chunkString('abc', 3), RangeError);
+  assert.throws(() => chunkString('abc', 0), RangeError);
+});
+
+test('no piece starts or ends inside a surrogate pair, at any cap', () => {
+  const text = 'ab€😀'.repeat(5000);
+  for (const cap of [1000, 997, 64]) {
+    for (const p of chunkString(text, cap)) {
+      const first = p.charCodeAt(0);
+      const last = p.charCodeAt(p.length - 1);
+      assert.ok(!(last >= 0xd800 && last <= 0xdbff), `cap ${cap}: piece ends on a high surrogate`);
+      assert.ok(!(first >= 0xdc00 && first <= 0xdfff), `cap ${cap}: piece starts on a low surrogate`);
+    }
+  }
+});
+
+test('a lone emoji under a tiny cap comes out whole', { timeout: 5000 }, () => {
+  assert.deepEqual(chunkString('😀', 4), ['😀']);
+  assert.equal(chunkString('a😀b', 4).join(''), 'a😀b');
+});
+
+test('every stored piece of the demo history fits the real 240 KiB KVS value cap', () => {
+  const data = createDemoStore({ now: '2026-12-02T03:00:00.000Z' });
+  for (const p of chunkJson(data)) assert.ok(Buffer.byteLength(JSON.stringify(p), 'utf8') <= 240 * 1024);
+});

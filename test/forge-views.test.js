@@ -4,7 +4,7 @@ import { createDemoStore } from '../src/domain/seed.js';
 import { SAMPLE_FIELDS, sampleReports } from '../src/forge/samples.js';
 import { decideReport } from '../src/forge/ops.js';
 import { markdownList } from '../src/domain/expiry.js';
-import { describeReport, dueState, floorView, handoverView, markdownView, resolveZone, shrinkView, zoneView } from '../src/forge/views.js';
+import { describeReport, dueState, floorView, handoverView, liveReports, markdownView, resolveZone, shrinkView, zoneView } from '../src/forge/views.js';
 
 const NOW = '2026-12-02T03:15:00.000Z'; // Wed 14:15 Sydney
 
@@ -176,4 +176,78 @@ test('a delivery due on another day says which day, one due today just the time'
   assert.equal(dueState(s, waiting('2026-12-02T19:00:00.000Z'), NOW).at, 'Thu 06:00'); // Thu 06:00 Sydney
   assert.equal(dueState(s, waiting('2026-12-02T06:00:00.000Z'), NOW).at, '17:00'); // later today
   assert.equal(dueState(s, { status: 'waiting' }, NOW).at, null);
+});
+
+// Round 2 mutation tests (test/MUTATIONS.md, rows 64-214).
+
+const minutesFromNow = (min) => new Date(Date.parse(NOW) + min * 60000).toISOString();
+
+test('ten minutes or less is soon; overdue counts the minutes past', () => {
+  const s = state();
+  assert.equal(dueState(s, { status: 'open', dueAt: minutesFromNow(10) }, NOW).s, 'soon');
+  assert.equal(dueState(s, { status: 'open', dueAt: minutesFromNow(11) }, NOW).s, 'ok');
+  const late = dueState(s, { status: 'open', dueAt: minutesFromNow(-5) }, NOW);
+  assert.equal(late.s, 'over');
+  assert.equal(late.late, 5);
+});
+
+test('within a priority, the report due first comes first', () => {
+  const s = state();
+  const base = s.reports.find((r) => r.type === 'price' && r.source === 'demo' && r.status === 'open');
+  const later = { ...base, id: 'R-9101', priority: 'P3', dueAt: minutesFromNow(30) };
+  const sooner = { ...base, id: 'R-9102', priority: 'P3', dueAt: minutesFromNow(20) };
+  const live = liveReports({ ...s, reports: [...s.reports, later, sooner] });
+  assert.deepEqual(live.map((r) => r.id).filter((id) => id.startsWith('R-91')), ['R-9102', 'R-9101']);
+  // And the most urgent priority first: the floor's list and the agent's rows follow this order.
+  const ranks = live.map((r) => ['P1', 'P2', 'P3', 'P4'].indexOf(r.priority));
+  assert.equal(live[0].priority, 'P1');
+  assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b));
+});
+
+test('a gap parked until the delivery stays on the floor as waiting, not open', () => {
+  const s = state();
+  const gap = s.reports.find((r) => r.type === 'gap' && r.source === 'demo' && r.status === 'open');
+  const parked = decideReport(s, { ref: gap.id, decision: 'out_until_delivery', by: 'S01', at: NOW }).report;
+  const s2 = { ...s, reports: s.reports.map((r) => (r.id === gap.id ? parked : r)) };
+  const before = floorView(s, { now: NOW });
+  const f = floorView(s2, { now: NOW });
+  const item = f.items.find((i) => i.id === gap.id);
+  assert.equal(item.status, 'waiting');
+  assert.equal(item.due.s, 'paused');
+  assert.equal(f.kpis.waiting, before.kpis.waiting + 1);
+  assert.equal(f.kpis.open, before.kpis.open - 1);
+  assert.equal(f.kpis.open, f.zones.reduce((n, z) => n + z.open, 0));
+  const z = zoneView(s2, { now: NOW, zone: gap.zoneId });
+  assert.equal(z.openCount, zoneView(s, { now: NOW, zone: gap.zoneId }).openCount - 1);
+  assert.ok(z.items.some((i) => i.ref === gap.id && i.due.startsWith('waiting for delivery')));
+});
+
+test('a word several zones share asks back instead of guessing', () => {
+  const s = state();
+  assert.equal(resolveZone(s, 'multideck'), null);
+  assert.equal(markdownView(s, { now: NOW, zone: 'multideck' }).needZone, true);
+});
+
+test('a markdown row on its last day says so', () => {
+  const base = state();
+  const s = { ...base, batches: [...base.batches, { batchId: 'B-T-cos', productId: 'cos', qty: 6, receivedAt: '2026-11-27T19:00:00.000Z' }] };
+  assert.equal(markdownView(s, { now: NOW }).items.find((i) => i.batchId === 'B-T-cos').why, 'Last day on shelf');
+});
+
+test('last week runs Monday to Sunday night; empty shelves show their lost sales and how many', () => {
+  const s = state();
+  const last = shrinkView(s, { now: NOW, period: 'last_week' });
+  assert.match(last.from, /^Mon /);
+  assert.match(last.to, /^Sun .* 23:59$/);
+  const week = shrinkView(s, { now: NOW, period: 'week' });
+  const gaps = week.byReason.find((r) => r.reason === 'Empty shelf (lost sales)');
+  assert.ok(gaps, 'lost sales are listed even with no shrink');
+  assert.ok(gaps.lostSales.cents > 0);
+  assert.ok(gaps.count > 0);
+});
+
+test('the floor page is told which project it is connected to', () => {
+  const s = state();
+  assert.deepEqual(floorView(s, { now: NOW, config: { projectKey: 'PF', projectId: '10000' } }).project, { key: 'PF', name: 'PF', id: '10000' });
+  assert.equal(floorView(s, { now: NOW }).project, null);
 });
