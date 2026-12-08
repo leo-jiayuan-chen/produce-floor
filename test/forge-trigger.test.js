@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { closedWithoutWork, reopenedReport } from '../src/forge/trigger.js';
 import { unlinkDemo } from '../src/forge/storage.js';
+import { intakeReport } from '../src/forge/intake.js';
+import { createDemoStore } from '../src/domain/seed.js';
 
 test('a request closed as cancelled, declined, won\'t do or duplicate books nothing', () => {
   const f = (resolution, status = 'Resolved') => ({ resolution: resolution ? { name: resolution } : null, status: { name: status } });
@@ -25,4 +27,16 @@ test('a request reopened in Jira opens again on the floor, unless its stock was 
   assert.deepEqual(back, { id: 'PF-3', type: 'gap', status: 'open', dueAt: 'x', reopenedAt: '2026-12-08T02:00:00.000Z' });
   assert.equal(reopenedReport({ ...done, ledgerId: 'L-1' }, new Date()), null);
   assert.equal(reopenedReport({ ...done, resolution: 'deleted' }, new Date()), null);
+});
+
+test('a request completed by a reply hours later is triaged as of the reply, but its gap counts from when it was raised', () => {
+  const raised = '2026-12-02T22:00:00.000Z'; // Thu 09:00 Sydney
+  const replied = '2026-12-03T01:00:00.000Z'; // Thu 12:00 Sydney
+  const state = createDemoStore({ now: replied });
+  const fields = { type: 'gap', zoneId: 'z-berries', productId: 'strawberry' };
+  const late = intakeReport({ id: 'PF-9', createdAt: raised, triageAt: replied, fields }, state);
+  assert.equal(late.createdAt, raised);
+  assert.ok(Date.parse(late.dueAt) > Date.parse(replied), `due ${late.dueAt} is before the reply`);
+  const asIf = intakeReport({ id: 'PF-9', createdAt: raised, fields }, state);
+  assert.ok(Date.parse(asIf.dueAt) < Date.parse(replied));
 });

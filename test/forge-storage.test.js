@@ -13,10 +13,18 @@ const T = { timeout: 30000 };
 
 test('a held lock makes the next caller wait, then give up with a message', { timeout: 5000 }, async () => {
   fakes.reset();
-  fakes.kvs.data.set('pd:lock:x', 1);
+  fakes.kvs.data.set('pd:lock:x', Date.now());
   let ran = false;
   await assert.rejects(storage.withLock('x', async () => { ran = true; }, { waitMs: 50 }), /Someone else is updating this right now/);
   assert.equal(ran, false);
+});
+
+test('a lock left behind by a call that died is taken over, not waited on', { timeout: 5000 }, async () => {
+  fakes.reset();
+  fakes.kvs.data.set('pd:lock:z', Date.now() - 61_000); // past its 60-second ttl, not yet removed
+  assert.equal(await storage.withLock('z', async () => 'mine', { waitMs: 50 }), 'mine');
+  fakes.kvs.data.set('pd:lock:z', 'junk');
+  assert.equal(await storage.withLock('z', async () => 'again', { waitMs: 50 }), 'again');
 });
 
 test('a lock is held while the work runs, expires on its own, and is let go after, also on failure', T, async () => {

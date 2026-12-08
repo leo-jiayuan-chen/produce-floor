@@ -114,8 +114,9 @@ test('a request missing details asks the reporter once, in public, and reads eve
     assert.equal(report.productId, 'strawberry');
     assert.equal(report.qty, 6);
     assert.equal(report.parsedFrom, 'text+reply');
-    // Created and commented take the same lock per request; saving the report also takes the intake lock.
-    assert.deepEqual([...new Set(fakes.locks())].sort(), ['pd:lock:intake', 'pd:lock:t:PF-2']);
+    // Created and commented take the same lock per request; saving the report takes the intake lock,
+    // and the last write after Jira takes the report's own lock.
+    assert.deepEqual([...new Set(fakes.locks())].sort(), ['pd:lock:intake', 'pd:lock:r:PF-2', 'pd:lock:t:PF-2']);
   } finally {
     restore();
   }

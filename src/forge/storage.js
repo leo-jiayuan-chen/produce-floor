@@ -60,21 +60,28 @@ export async function setConfig(patch) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const LOCK_SECONDS = 60;
+
 /**
  * Run fn while holding a short-lived KVS lock, so two people acting on the
  * same thing at once cannot both book it. Waits a few seconds for the lock,
- * then gives up with a message the page or the agent can show.
+ * then gives up with a message the page or the agent can show. A lock older
+ * than its ttl belongs to a call that died; expired keys can linger before
+ * the store removes them, so such a lock is taken over rather than waited on.
  */
 export async function withLock(name, fn, { waitMs = 8000 } = {}) {
   const key = `pd:lock:${name}`;
   const until = Date.now() + waitMs;
   for (;;) {
     try {
-      await kvs.set(key, Date.now(), { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 60, unit: 'SECONDS' } });
+      await kvs.set(key, Date.now(), { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: LOCK_SECONDS, unit: 'SECONDS' } });
       break;
     } catch (e) {
+      const held = await kvs.get(key).catch(() => undefined);
+      const stale = typeof held !== 'number' || Date.now() - held > LOCK_SECONDS * 1000;
+      if (stale) await kvs.delete(key).catch(() => {});
       if (Date.now() > until) throw new Error('Someone else is updating this right now; try again in a moment');
-      await sleep(250);
+      await sleep(stale ? 20 : 250);
     }
   }
   try {
