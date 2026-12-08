@@ -82,8 +82,10 @@ export function periodRange(period, now, store, offset = 0) {
 /**
  * Lost sales of a gap report inside [from, to): units per hour x price x
  * trading hours the shelf was empty. Duplicates lose nothing (the original
- * already counts). A gap still open is counted up to `now`; one waiting for a
- * delivery stops at the expected delivery.
+ * already counts). A gap still open or waiting is counted up to `now`: a
+ * delivery that came short or late leaves the shelf empty, so the loss runs
+ * until someone closes the request (the floor page asks once the delivery
+ * time has passed).
  * @param {any} report
  * @param {Product} product
  * @param {{from?: Date|string|number, to?: Date|string|number, now: Date|string|number, store: Partial<Store>}} args
@@ -93,8 +95,7 @@ export function gapLostSalesCents(report, product, { from, to, now, store }) {
   if (report.type !== 'gap' || report.duplicateOf || report.resolution === 'cancelled' || report.resolution === 'deleted') return 0;
   const nowMs = toDate(now).getTime();
   const created = toDate(report.createdAt).getTime();
-  const delivery = report.status === 'waiting' && report.expectedDeliveryAt ? toDate(report.expectedDeliveryAt).getTime() : Infinity;
-  const ended = report.resolvedAt ? toDate(report.resolvedAt).getTime() : Math.min(nowMs, delivery);
+  const ended = report.resolvedAt ? toDate(report.resolvedAt).getTime() : nowMs;
   const a = Math.max(created, from === undefined ? created : toDate(from).getTime());
   const b = Math.min(ended, nowMs, to === undefined ? ended : toDate(to).getTime());
   if (b <= a) return 0;

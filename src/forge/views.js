@@ -67,7 +67,11 @@ function dayClock(at, now, store) {
 
 /** SLA state for a report: over, soon (10 min or less), ok, or paused (waiting for delivery). */
 export function dueState(state, r, now) {
-  if (r.status === 'waiting') return { s: 'paused', at: r.expectedDeliveryAt ? dayClock(r.expectedDeliveryAt, now, state.store) : null };
+  if (r.status === 'waiting') {
+    const at = r.expectedDeliveryAt ? dayClock(r.expectedDeliveryAt, now, state.store) : null;
+    // Past the delivery time and still open: ask whether it is back on the shelf.
+    return { s: 'paused', at, due: Boolean(r.expectedDeliveryAt) && toDate(r.expectedDeliveryAt).getTime() <= toDate(now).getTime() };
+  }
   const left = Math.round(minutesBetween(now, r.dueAt));
   const at = clockTime(r.dueAt, state.store);
   if (isOverdue(r, now)) return { s: 'over', at, late: -left };

@@ -176,6 +176,8 @@ test('a delivery due on another day says which day, one due today just the time'
   assert.equal(dueState(s, waiting('2026-12-02T19:00:00.000Z'), NOW).at, 'Thu 06:00'); // Thu 06:00 Sydney
   assert.equal(dueState(s, waiting('2026-12-02T06:00:00.000Z'), NOW).at, '17:00'); // later today
   assert.equal(dueState(s, { status: 'waiting' }, NOW).at, null);
+  assert.equal(dueState(s, waiting('2026-12-02T06:00:00.000Z'), NOW).due, false);
+  assert.equal(dueState(s, waiting('2026-12-01T19:00:00.000Z'), NOW).due, true); // was due 06:00 this morning
 });
 
 // Round 2 mutation tests (test/MUTATIONS.md, rows 64-214).

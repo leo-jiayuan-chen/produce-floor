@@ -92,6 +92,7 @@ function stateTag(state) {
 }
 function dueChip(d) {
   if (d.s === 'over') return `<span class="due due-over">${icon('i-clock')}Overdue ${d.late} min</span>`;
+  if (d.s === 'paused' && d.due) return `<span class="due due-soon">${icon('i-clock')}Delivery was due ${d.at} · restocked?</span>`;
   if (d.s === 'paused') return `<span class="due due-paused">${d.at ? `Next delivery ${d.at}` : 'Waiting for delivery'}</span>`;
   if (d.s === 'soon') return `<span class="due due-soon">${icon('i-clock')}Due ${d.at} · ${d.left} min</span>`;
   return `<span class="due">Due ${d.at}</span>`;

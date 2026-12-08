@@ -87,10 +87,11 @@ test('gap lost sales: an unresolved gap counts up to now; a window clips it', ()
   const open = gap('G1', '2026-12-15 10:00');
   assert.equal(gapLostSalesCents(open, strawberry, { now: syd('2026-12-15 10:30'), store }), 1596);
   assert.equal(gapLostSalesCents({ ...open, status: 'waiting' }, strawberry, { now: syd('2026-12-15 10:30'), store }), 1596);
-  // Waiting for a delivery: the loss stops when the delivery is due, not whenever someone closes the request.
+  // Waiting for a delivery that is now due: the shelf is empty until someone closes it, and closing it
+  // later does not jump the figure, since it was counting all along.
   const waiting = { ...open, status: 'waiting', expectedDeliveryAt: syd('2026-12-15 10:30') };
-  assert.equal(gapLostSalesCents(waiting, strawberry, { now: syd('2026-12-15 10:20'), store }), 1064);
-  assert.equal(gapLostSalesCents(waiting, strawberry, { now: syd('2026-12-17 12:00'), store }), 1596);
+  assert.equal(gapLostSalesCents(waiting, strawberry, { now: syd('2026-12-15 11:00'), store }), 3192);
+  assert.equal(gapLostSalesCents({ ...waiting, status: 'done', resolvedAt: syd('2026-12-15 11:00') }, strawberry, { now: syd('2026-12-17 12:00'), store }), 3192);
   const done = gap('G2', '2026-12-15 10:00', '2026-12-15 12:00');
   assert.equal(gapLostSalesCents(done, strawberry, { from: syd('2026-12-15 10:15'), to: syd('2026-12-15 10:45'), now: LATER, store }), 1596);
   assert.equal(gapLostSalesCents(done, strawberry, { from: syd('2026-12-15 12:00'), now: LATER, store }), 0);
