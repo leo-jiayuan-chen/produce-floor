@@ -265,7 +265,8 @@ async function onDeleted(event) {
   await withLock(reportLock(key), async () => {
     const stored = await getReport(key);
     if (!stored || stored.status === 'done') return;
-    await saveReport({ ...stored, status: 'done', resolvedAt: new Date().toISOString(), resolution: 'deleted', decision: 'deleted', closedIn: 'deleted' });
+    // The request is gone, so is what was written on it.
+    await saveReport({ ...stored, note: null, status: 'done', resolvedAt: new Date().toISOString(), resolution: 'deleted', decision: 'deleted', closedIn: 'deleted' });
     console.log(`${key}: deleted in Jira`);
   });
 }

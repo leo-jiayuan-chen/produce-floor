@@ -4,3 +4,4 @@ export { handoverAction, markdownAction, recordDecisionAction, reportIssueAction
 export { onInstalled } from './forge/lifecycle.js';
 export { onIssueEvent } from './forge/trigger.js';
 export { floorHandler, portalHandler } from './forge/resolvers.js';
+export { privacyReport } from './forge/privacy.js';

@@ -68,6 +68,9 @@ function createJira() {
     projectPageSize: 50,
     deskPageSize: 100,
     me: { accountId: 'acc-me' },
+    /** Personal data reporting: what was reported, and which accounts answer as closed. */
+    reported: [],
+    closedAccounts: new Set(),
     override: null,
     onRequest: null,
   };
@@ -231,7 +234,13 @@ export function installForgeFakes() {
       WhereConditions: { beginsWith: (prefix) => ({ beginsWith: prefix }) },
     },
   });
-  mock.module('@forge/api', { defaultExport: api, namedExports: { route } });
+  const privacy = {
+    async reportPersonalData(accounts) {
+      jira.reported.push(...accounts);
+      return accounts.filter((a) => jira.closedAccounts.has(a.accountId)).map((a) => ({ accountId: a.accountId, status: 'closed' }));
+    },
+  };
+  mock.module('@forge/api', { defaultExport: api, namedExports: { route, privacy } });
   return {
     kvs: store,
     jira,
@@ -240,6 +249,8 @@ export function installForgeFakes() {
       store.calls.length = 0;
       for (const [k, v] of Object.entries(freshJira)) if (typeof v !== 'function') jira[k] = k === 'issues' ? new Map() : clone(v) ?? v;
       jira.userPermissions = new Set(freshJira.userPermissions);
+      jira.closedAccounts = new Set();
+      jira.reported = [];
       jira.requests = [];
       jira.override = null;
       jira.onRequest = null;

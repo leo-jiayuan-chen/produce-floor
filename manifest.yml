@@ -213,6 +213,10 @@ modules:
       unlicensedAccess:
         - customer
         - unlicensed
+  scheduledTrigger:
+    - key: pd-privacy-weekly
+      function: privacyReport
+      interval: week
   trigger:
     - key: pd-installed
       function: onInstalled
@@ -242,6 +246,8 @@ modules:
       handler: index.recordDecisionAction
     - key: onInstalled
       handler: index.onInstalled
+    - key: privacyReport
+      handler: index.privacyReport
     - key: onIssueEvent
       handler: index.onIssueEvent
     - key: floorResolver
@@ -262,6 +268,7 @@ permissions:
     - manage:jira-configuration
     - read:servicedesk-request
     - write:servicedesk-request
+    - report:personal-data
   content:
     styles:
       - unsafe-inline

@@ -236,6 +236,7 @@ test('deleting a request takes an open report off the floor; a closed one stays 
   const gone = await storage.getReport('PF-8');
   assert.equal(gone.status, 'done');
   assert.equal(gone.resolution, 'deleted');
+  assert.equal(gone.note, null, 'what was written on a deleted request is not kept');
 
   await raised('PF-5', MOULDY);
   fakes.jira.setStatus('PF-5', 'Resolved', 'done', 'Done');

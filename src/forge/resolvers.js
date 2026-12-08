@@ -101,12 +101,15 @@ async function deskOf(projectId) {
 floor.define('linkMe', safe('linkMe', async ({ staffId }, ctx) => {
   const state = await loadState();
   const map = { ...(state.config?.staffAccounts ?? {}) };
-  for (const [sid, acc] of Object.entries(map)) if (acc === ctx.accountId) delete map[sid];
+  const linkedAt = { ...(state.config?.staffLinkedAt ?? {}) };
+  for (const [sid, acc] of Object.entries(map)) if (acc === ctx.accountId) { delete map[sid]; delete linkedAt[sid]; }
   if (staffId) {
     if (!state.staff.some((s) => s.id === staffId)) return { error: 'Unknown team member' };
     map[staffId] = ctx.accountId;
+    // Kept for personal data reporting (src/forge/privacy.js).
+    linkedAt[staffId] = new Date().toISOString();
   }
-  await setConfig({ staffAccounts: map });
+  await setConfig({ staffAccounts: map, staffLinkedAt: linkedAt });
   return floorFor(ctx.accountId);
 }));
 
