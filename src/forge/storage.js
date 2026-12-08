@@ -147,6 +147,45 @@ export async function loadDemoStore(now = new Date()) {
   return { asOf: now.toISOString(), reports: data.reports.length + live.length - resolved.length, live: live.length };
 }
 
+// A demo store older than this is loaded again when the floor page opens...
+const DEMO_STALE_MS = 6 * 3600_000;
+// ...unless something was written this recently (someone is using it).
+const DEMO_QUIET_MS = 2 * 3600_000;
+
+/**
+ * Load the demo store again if it was loaded more than six hours ago and
+ * nothing has been written for two hours: by then every demo request is
+ * overdue and the roster has moved on. Reports from Jira are kept as with any
+ * reload. Only one caller reloads; the others read what is there.
+ * @returns {Promise<boolean>} whether it reloaded
+ */
+export async function reloadStaleDemo(now = new Date()) {
+  const stale = async () => {
+    const [meta, rev] = await Promise.all([kvs.get(META), getRev()]);
+    if (!meta || meta.version !== VERSION) return false; // loadState loads it anyway
+    const loadedAt = Date.parse(meta.loadedAt ?? meta.asOf ?? '');
+    const t = now.getTime();
+    return Number.isFinite(loadedAt) && t - loadedAt > DEMO_STALE_MS && t - (Number(rev) || 0) > DEMO_QUIET_MS;
+  };
+  if (!(await stale())) return false;
+  // One try at the lock, no waiting: whoever holds it is reloading already.
+  const key = 'pd:lock:demo-reload';
+  try {
+    await kvs.set(key, Date.now(), { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: LOCK_SECONDS * 2, unit: 'SECONDS' } });
+  } catch {
+    const held = await kvs.get(key).catch(() => undefined);
+    if (typeof held === 'number' && Date.now() - held < LOCK_SECONDS * 2000) return false;
+    await kvs.set(key, Date.now()); // left by a call that died
+  }
+  try {
+    if (!(await stale())) return false; // reloaded just before we took the lock
+    await loadDemoStore(now);
+    return true;
+  } finally {
+    await kvs.delete(key).catch(() => {});
+  }
+}
+
 /** The report without links to anything outside `keep`, or null if it had none. */
 export function unlinkDemo(report, keep) {
   const dup = report.duplicateOf && !keep.has(report.duplicateOf);

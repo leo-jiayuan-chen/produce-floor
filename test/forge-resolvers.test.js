@@ -42,8 +42,140 @@ test('only an admin of a project can connect it; its portal is found on a later 
   fakes.jira.userPermissions.add('ADMINISTER_PROJECTS');
   out = await call(floorHandler, 'useProject', { id: '10000' });
   assert.equal(out.error, undefined);
-  assert.deepEqual(await storage.getConfig(), { projectId: '10000', projectKey: 'PF', projectName: 'Produce Floor', serviceDeskId: '777' });
+  const { requestTypeId, requestTypeFields, ...project } = await storage.getConfig();
+  assert.deepEqual(project, { projectId: '10000', projectKey: 'PF', projectName: 'Produce Floor', serviceDeskId: '777' });
+  assert.ok(requestTypeId);
   assert.equal(out.floor.project.key, 'PF');
+});
+
+// The facilities template's request types, roughly: each asks for more than a summary.
+const FACILITIES = [
+  { id: '1', name: 'Report a maintenance issue', issueTypeId: '10001', groupIds: ['1'], fields: [{ fieldId: 'summary', required: true }, { fieldId: 'customfield_10051', required: true }, { fieldId: 'description', required: true }] },
+  { id: '4', name: 'Questions for facilities', issueTypeId: '10004', groupIds: ['1'], fields: [{ fieldId: 'summary', required: true }, { fieldId: 'duedate', required: true }] },
+  { id: '5', name: 'Emailed request', issueTypeId: '10005', groupIds: [], fields: [{ fieldId: 'summary', required: true }, { fieldId: 'description', required: false }] },
+];
+
+test('connecting a project adds a request type that needs only a summary, as the admin, and keeps it', T, async () => {
+  fakes.reset();
+  fakes.jira.projects = [{ id: '10000', key: 'PF', name: 'Produce Floor' }];
+  fakes.jira.desks = [{ id: '7', projectId: '10000' }];
+  fakes.jira.requestTypes = structuredClone(FACILITIES);
+  await storage.setConfig({ requestTypeId: '4' }); // left over from another project
+  const out = await call(floorHandler, 'useProject', { id: '10000' });
+  assert.equal(out.error, undefined);
+  const made = fakes.jira.requestTypes.find((t) => t.name === 'Report a floor problem');
+  assert.ok(made, 'created');
+  assert.equal(made.createdAs, 'user');
+  // Based on the issue type of the type that already needs only a summary.
+  assert.equal(made.issueTypeId, '10005');
+  const create = fakes.jira.requests.find((r) => r.method === 'POST' && r.path.endsWith('/requesttype'));
+  assert.equal(create.headers['X-ExperimentalApi'], 'opt-in');
+  const config = await storage.getConfig();
+  assert.equal(config.requestTypeId, made.id);
+  assert.deepEqual(config.requestTypeFields, ['summary', 'description']);
+  assert.equal(out.requestType.id, made.id);
+  assert.equal(out.requestType.created, true);
+  // Jira leaves a new type off the portal; the answer says what to do.
+  assert.equal(out.requestType.onPortal, false);
+  assert.match(out.requestType.note, /Project settings > Request types/);
+  // Connecting again finds it instead of adding a second one.
+  const again = await call(floorHandler, 'useProject', { id: '10000' });
+  assert.equal(again.requestType.id, made.id);
+  assert.equal(again.requestType.created, false);
+  assert.equal(fakes.jira.requestTypes.filter((t) => t.name === 'Report a floor problem').length, 1);
+});
+
+test('a portal type that already needs only a summary is used when adding one is refused', T, async () => {
+  fakes.reset();
+  fakes.jira.projects = [{ id: '10000', key: 'PF', name: 'Produce Floor' }];
+  fakes.jira.desks = [{ id: '7', projectId: '10000' }];
+  fakes.jira.requestTypes = [
+    ...structuredClone(FACILITIES),
+    { id: '9', name: 'Ask a question', issueTypeId: '10009', groupIds: ['1'], fields: [{ fieldId: 'summary', required: true }, { fieldId: 'description', required: true }] },
+  ];
+  fakes.jira.override = ({ method, url }) => (method === 'POST' && url.pathname.endsWith('/requesttype') ? { status: 403, body: { errorMessages: ['no'] } } : undefined);
+  const out = await call(floorHandler, 'useProject', { id: '10000' });
+  assert.equal(out.error, undefined);
+  // On the portal beats the hidden emailed type.
+  assert.equal(out.requestType.id, '9');
+  assert.equal(out.requestType.onPortal, true);
+  assert.match(out.requestType.note, /Only a service desk admin/);
+  assert.equal((await storage.getConfig()).requestTypeId, '9');
+});
+
+test('with no type that needs only a summary, the project still connects and says what to add', T, async () => {
+  fakes.reset();
+  fakes.jira.projects = [{ id: '10000', key: 'PF', name: 'Produce Floor' }];
+  fakes.jira.desks = [{ id: '7', projectId: '10000' }];
+  fakes.jira.requestTypes = structuredClone(FACILITIES.slice(0, 2));
+  fakes.jira.newRequestTypeFields = [{ fieldId: 'summary', required: true }, { fieldId: 'customfield_1', required: true }];
+  const out = await call(floorHandler, 'useProject', { id: '10000' });
+  assert.equal(out.error, undefined);
+  assert.equal(out.requestType.id, null);
+  assert.match(out.requestType.note, /more than a summary/);
+  const config = await storage.getConfig();
+  assert.equal(config.projectKey, 'PF');
+  assert.equal(config.requestTypeId, null);
+});
+
+test('a project made in set-up gets the request type too', T, async () => {
+  fakes.reset();
+  fakes.jira.requestTypes = structuredClone(FACILITIES);
+  const out = await call(floorHandler, 'createProject', { key: 'pf', name: 'Produce Floor' });
+  assert.equal(out.error, undefined);
+  const config = await storage.getConfig();
+  assert.equal(config.projectKey, 'PF');
+  assert.ok(config.serviceDeskId);
+  assert.equal(out.requestType.created, true);
+  assert.equal(config.requestTypeId, out.requestType.id);
+});
+
+test('the floor page loads a demo store again once it is old and nobody has used it lately', T, async () => {
+  fakes.reset();
+  await call(floorHandler, 'getFloor');
+  const meta = fakes.kvs.data.get('pd:meta');
+  const hours = (h) => new Date(Date.now() - h * 3600_000).toISOString();
+  const age = async (loadedHoursAgo, writtenHoursAgo) => {
+    fakes.kvs.data.set('pd:meta', { ...meta, loadedAt: hours(loadedHoursAgo) });
+    fakes.kvs.data.set('pd:rev', Date.now() - writtenHoursAgo * 3600_000);
+  };
+  // Old, but someone wrote an hour ago: kept.
+  await age(7, 1);
+  let before = fakes.kvs.data.get('pd:meta').loadedAt;
+  await call(floorHandler, 'getFloor');
+  assert.equal(fakes.kvs.data.get('pd:meta').loadedAt, before);
+  // Quiet, but loaded five hours ago: kept.
+  await age(5, 3);
+  before = fakes.kvs.data.get('pd:meta').loadedAt;
+  await call(floorHandler, 'getFloor');
+  assert.equal(fakes.kvs.data.get('pd:meta').loadedAt, before);
+  // Old and quiet: loaded again, and a Jira report survives it.
+  const open = (await storage.loadState()).reports.find((r) => r.type === 'hazard');
+  await storage.saveReport({ ...open, id: 'PF-9', issueKey: 'PF-9' });
+  await age(7, 3);
+  before = fakes.kvs.data.get('pd:meta').loadedAt;
+  const out = await call(floorHandler, 'getFloor');
+  assert.equal(out.error, undefined);
+  assert.notEqual(fakes.kvs.data.get('pd:meta').loadedAt, before);
+  assert.ok(await storage.getReport('PF-9'));
+});
+
+test('only the floor page reloads an old demo store, and only one caller at a time', T, async () => {
+  fakes.reset();
+  await call(floorHandler, 'getFloor');
+  const meta = fakes.kvs.data.get('pd:meta');
+  const old = { ...meta, loadedAt: new Date(Date.now() - 8 * 3600_000).toISOString() };
+  fakes.kvs.data.set('pd:meta', old);
+  fakes.kvs.data.set('pd:rev', Date.now() - 3 * 3600_000);
+  // Someone else holds the reload: this call reads what is there.
+  fakes.kvs.data.set('pd:lock:demo-reload', Date.now());
+  assert.equal(await storage.reloadStaleDemo(), false);
+  assert.equal(fakes.kvs.data.get('pd:meta').loadedAt, old.loadedAt);
+  fakes.kvs.data.delete('pd:lock:demo-reload');
+  // Other resolvers leave it alone.
+  await call(floorHandler, 'floorRev');
+  await call(floorHandler, 'linkMe', { staffId: '' });
+  assert.equal(fakes.kvs.data.get('pd:meta').loadedAt, old.loadedAt);
 });
 
 test('every service project is listed, across pages', T, async () => {

@@ -16,11 +16,12 @@ export class JiraError extends Error {
 
 const json = { Accept: 'application/json', 'Content-Type': 'application/json' };
 
-async function call(what, path, { method = 'GET', body, as = 'app' } = {}) {
+async function call(what, path, { method = 'GET', body, as = 'app', experimental = false } = {}) {
   const client = as === 'user' ? api.asUser() : api.asApp();
   const res = await client.requestJira(path, {
     method,
-    headers: json,
+    // JSM runs methods it marks experimental only with this header.
+    headers: experimental ? { ...json, 'X-ExperimentalApi': 'opt-in' } : json,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (res.status === 204) return null;
@@ -190,18 +191,47 @@ export async function serviceDeskIdOf(projectId, as = 'app') {
   return null;
 }
 
-/** Request types on a service desk (first page is plenty for picking one). */
+/**
+ * Request types on a service desk (first page is plenty). `groupIds` empty
+ * means the type is not on the customer portal.
+ */
 export async function requestTypes(serviceDeskId, as = 'user') {
   const out = await call('List request types', route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype?limit=50`, { as });
-  return (out?.values ?? []).map((t) => ({ id: String(t.id), name: t.name }));
+  return (out?.values ?? []).map((t) => ({
+    id: String(t.id),
+    name: t.name,
+    issueTypeId: t.issueTypeId == null ? null : String(t.issueTypeId),
+    groupIds: (t.groupIds ?? []).map(String),
+  }));
+}
+
+/** The fields a request type shows, and which of them must be filled. */
+export async function requestTypeFields(serviceDeskId, requestTypeId, as = 'user') {
+  const out = await call('Read request type fields', route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype/${requestTypeId}/field`, { as });
+  return (out?.requestTypeFields ?? []).map((f) => ({ fieldId: String(f.fieldId), required: Boolean(f.required) }));
+}
+
+/**
+ * Add a request type to a service desk, based on one of the project's issue
+ * types. Needs a service desk admin; Jira leaves it out of every portal group.
+ */
+export async function createRequestType({ serviceDeskId, issueTypeId, name, description, helpText }, as = 'user') {
+  const out = await call('Create request type', route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype`, {
+    method: 'POST',
+    as,
+    experimental: true,
+    body: { issueTypeId, name, description, helpText },
+  });
+  return { id: String(out.id), name: out.name, issueTypeId: out.issueTypeId == null ? null : String(out.issueTypeId), groupIds: (out.groupIds ?? []).map(String) };
 }
 
 /** Raise a request on the portal as the signed-in user. @returns {Promise<{issueKey: string, issueId: string}>} */
 export async function createRequest({ serviceDeskId, requestTypeId, summary, description }) {
+  const requestFieldValues = description === undefined ? { summary } : { summary, description };
   return call('Raise request', route`/rest/servicedeskapi/request`, {
     method: 'POST',
     as: 'user',
-    body: { serviceDeskId, requestTypeId, requestFieldValues: { summary, description } },
+    body: { serviceDeskId, requestTypeId, requestFieldValues },
   });
 }
 

@@ -5,7 +5,8 @@ import * as resolverModule from '@forge/resolver';
 import { applyBatchDecision, applyReportDecision } from './decide.js';
 import { createServiceProject, getProject, listServiceDesks, myPermissions, myself, serviceDeskIdOf } from './jira.js';
 import { panelShows } from './panel.js';
-import { getConfig, getRev, loadCatalog, loadDemoStore, loadState, setConfig } from './storage.js';
+import { floorRequestType } from './requesttype.js';
+import { getConfig, getRev, loadCatalog, loadDemoStore, loadState, reloadStaleDemo, setConfig } from './storage.js';
 import { floorView } from './views.js';
 
 // @forge/resolver is CommonJS. Under "type": "module" its default import is
@@ -46,7 +47,16 @@ const safe = (name, fn) => async (req) => {
 
 const floor = new Resolver();
 
-floor.define('getFloor', safe('getFloor', async (_p, ctx) => floorFor(ctx.accountId)));
+floor.define('getFloor', safe('getFloor', async (_p, ctx) => {
+  // A demo store opened hours after it was loaded shows everything overdue;
+  // start it again unless someone has been using it lately.
+  try {
+    await reloadStaleDemo();
+  } catch (e) {
+    console.warn(`Demo refresh skipped: ${e.message}`);
+  }
+  return floorFor(ctx.accountId);
+}));
 
 // One small read: an open page asks this each minute and reloads only on a change.
 floor.define('floorRev', safe('floorRev', async () => ({ rev: await getRev() })));
@@ -77,8 +87,11 @@ floor.define('createProject', safe('createProject', async ({ key, name }, ctx) =
   if (!n) return { error: 'Give the project a name' };
   const me = await myself('user');
   const created = await createServiceProject({ key: k, name: n, leadAccountId: me.accountId });
-  await setConfig({ projectId: String(created.id), projectKey: created.key ?? k, projectName: n, serviceDeskId: await deskOf(created.id) });
-  return floorFor(ctx.accountId);
+  const projectKey = created.key ?? k;
+  const serviceDeskId = await deskOf(created.id, { tries: 3 });
+  await setConfig({ projectId: String(created.id), projectKey, projectName: n, serviceDeskId, requestTypeId: null, requestTypeFields: null });
+  const requestType = await setUpRequestType(serviceDeskId ?? projectKey);
+  return { ...(await floorFor(ctx.accountId)), requestType };
 }));
 
 floor.define('useProject', safe('useProject', async ({ id }, ctx) => {
@@ -87,17 +100,43 @@ floor.define('useProject', safe('useProject', async ({ id }, ctx) => {
   const perms = await myPermissions({ projectId: id, permissions: ['ADMINISTER_PROJECTS'] });
   if (!perms.ADMINISTER_PROJECTS) return { error: 'Only an admin of that project can connect it' };
   const p = await getProject(id, 'user');
-  await setConfig({ projectId: String(p.id), projectKey: p.key, projectName: p.name, serviceDeskId: await deskOf(p.id) });
-  return floorFor(ctx.accountId);
+  const serviceDeskId = await deskOf(p.id);
+  await setConfig({ projectId: String(p.id), projectKey: p.key, projectName: p.name, serviceDeskId, requestTypeId: null, requestTypeFields: null });
+  const requestType = await setUpRequestType(serviceDeskId ?? p.key);
+  return { ...(await floorFor(ctx.accountId)), requestType };
 }));
 
-/** Best effort: a just-created project's service desk can take a moment to appear; the portal looks again later. */
-async function deskOf(projectId) {
+/**
+ * Best effort: a just-created project's service desk can take a moment to
+ * appear, so set-up may look a few times; the portal looks again later.
+ */
+async function deskOf(projectId, { tries = 1 } = {}) {
+  for (let i = 0; i < tries; i++) {
+    try {
+      const id = await serviceDeskIdOf(projectId);
+      if (id) return id;
+    } catch (e) {
+      console.warn(`Service desk lookup failed: ${e.message}`);
+    }
+    if (i + 1 < tries) await new Promise((r) => setTimeout(r, 1500));
+  }
+  return null;
+}
+
+/**
+ * Set-up, as the admin running it: make sure the portal has a request type
+ * that needs only a summary, and keep it for floor reports raised from Rovo.
+ * The project stays connected whatever happens here.
+ */
+async function setUpRequestType(serviceDeskId) {
   try {
-    return await serviceDeskIdOf(projectId);
+    const type = await floorRequestType(serviceDeskId, { as: 'user', create: true });
+    if (type.id) await setConfig({ requestTypeId: type.id, requestTypeFields: type.fields ?? null });
+    if (type.note) console.warn(`Request type: ${type.note}`);
+    return type;
   } catch (e) {
-    console.warn(`Service desk lookup failed: ${e.message}`);
-    return null;
+    console.warn(`Request type set-up failed: ${e.message}`);
+    return { id: null, note: `Could not check the portal's request types: ${e.message}` };
   }
 }
 

@@ -109,6 +109,40 @@ test('a problem told to Rovo is raised on the portal as that person and triaged 
   assert.equal((await storage.getConfig()).requestTypeId, '5');
 });
 
+test('Rovo raises reports under the request type set-up kept, without a description it does not show', T, async () => {
+  fakes.reset();
+  fakes.jira.requestTypes = [
+    { id: '1', name: 'Report a maintenance issue', issueTypeId: '10001', groupIds: ['1'], fields: [{ fieldId: 'summary', required: true }, { fieldId: 'customfield_10051', required: true }] },
+    { id: '12', name: 'Report a floor problem', issueTypeId: '10005', groupIds: ['1'], fields: [{ fieldId: 'summary', required: true }] },
+  ];
+  await storage.setConfig({ projectId: '10000', serviceDeskId: '7', requestTypeId: '12', requestTypeFields: ['summary'] });
+  const out = await actions.reportIssueAction({ what: 'water on the floor by the bananas, slippery' });
+  assert.equal(out.raised, true, out.error);
+  const issue = fakes.jira.issues.get(out.ticket);
+  assert.equal(issue.requestTypeId, '12');
+  const raise = fakes.jira.requests.find((r) => r.path === '/rest/servicedeskapi/request');
+  assert.deepEqual(Object.keys(raise.body.requestFieldValues), ['summary']);
+  // Nothing was listed or added: the kept type is used as is.
+  assert.ok(!fakes.jira.requests.some((r) => r.path.endsWith('/requesttype')));
+});
+
+test('with no kept type, Rovo picks one that needs only a summary and never adds one', T, async () => {
+  fakes.reset();
+  fakes.jira.requestTypes = [
+    { id: '1', name: 'Report a maintenance issue', issueTypeId: '10001', groupIds: ['1'], fields: [{ fieldId: 'summary', required: true }, { fieldId: 'customfield_10051', required: true }] },
+  ];
+  await storage.setConfig({ projectId: '10000', serviceDeskId: '7' });
+  const refused = await actions.reportIssueAction({ what: 'water on the floor by the bananas, slippery' });
+  assert.match(refused.error, /connect the project again/);
+  assert.equal(fakes.jira.issues.size, 0);
+  assert.equal(fakes.jira.requestTypes.length, 1);
+  fakes.jira.requestTypes.push({ id: '5', name: 'Emailed request', issueTypeId: '10005', groupIds: [], fields: [{ fieldId: 'summary', required: true }, { fieldId: 'description', required: false }] });
+  const out = await actions.reportIssueAction({ what: 'water on the floor by the bananas, slippery' });
+  assert.equal(out.raised, true, out.error);
+  assert.equal(fakes.jira.issues.get(out.ticket).requestTypeId, '5');
+  assert.equal((await storage.getConfig()).requestTypeId, '5');
+});
+
 test('a vague report raises nothing and says what is still needed', T, async () => {
   fakes.reset();
   await storage.setConfig({ projectId: '10000', serviceDeskId: '7' });

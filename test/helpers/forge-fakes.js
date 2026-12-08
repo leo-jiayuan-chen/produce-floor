@@ -68,6 +68,12 @@ function createJira() {
     projectPageSize: 50,
     deskPageSize: 100,
     me: { accountId: 'acc-me' },
+    /** Request types of every desk: on the portal when groupIds has one; fields with required flags. */
+    requestTypes: [
+      { id: '5', name: 'Report a problem', issueTypeId: '10005', groupIds: ['1'], fields: [{ fieldId: 'summary', required: true }, { fieldId: 'description', required: false }] },
+    ],
+    /** Fields a request type created through the API gets (Jira: what its issue type requires). */
+    newRequestTypeFields: [{ fieldId: 'summary', required: true }, { fieldId: 'description', required: false }],
     /** Personal data reporting: what was reported, and which accounts answer as closed. */
     reported: [],
     closedAccounts: new Set(),
@@ -111,7 +117,7 @@ function createJira() {
   const ok = (body, status = 200) => ({ status, body });
   const err = (status, msg = 'error') => ({ status, body: { errorMessages: [msg] } });
 
-  function handle(as, method, url, body) {
+  function handle(as, method, url, body, headers = {}) {
     const p = url.pathname;
     const q = url.searchParams;
     let m;
@@ -180,9 +186,28 @@ function createJira() {
       return proj ? ok(proj) : err(404);
     }
     if ((m = /^\/rest\/servicedeskapi\/servicedesk\/([^/]+)\/requesttype$/.exec(p))) {
-      return ok({ values: jira.requestTypes ?? [{ id: '5', name: 'Report a problem' }] });
+      const view = ({ fields, ...t }) => t;
+      if (method === 'GET') return ok({ values: jira.requestTypes.map(view) });
+      if (method === 'POST') {
+        if (headers['X-ExperimentalApi'] !== 'opt-in') return err(400, 'experimental API needs X-ExperimentalApi: opt-in');
+        if (as === 'user' && !jira.userPermissions.has('ADMINISTER_PROJECTS')) return err(403, 'service desk admin only');
+        const t = { id: String(100 + jira.requestTypes.length), name: body.name, description: body.description, issueTypeId: body.issueTypeId, groupIds: [], fields: clone(jira.newRequestTypeFields), createdAs: as };
+        jira.requestTypes.push(t);
+        return ok(view(t));
+      }
+    }
+    if ((m = /^\/rest\/servicedeskapi\/servicedesk\/([^/]+)\/requesttype\/([^/]+)\/field$/.exec(p))) {
+      const t = jira.requestTypes.find((x) => x.id === m[2]);
+      return t ? ok({ canRaiseOnBehalfOf: true, requestTypeFields: t.fields.map((f) => ({ ...f, name: f.fieldId, visible: true })) }) : err(404);
     }
     if (p === '/rest/servicedeskapi/request' && method === 'POST') {
+      const type = jira.requestTypes.find((x) => x.id === String(body.requestTypeId));
+      if (type) {
+        const values = body.requestFieldValues ?? {};
+        const missing = type.fields.filter((f) => f.required && !values[f.fieldId]);
+        const unknown = Object.keys(values).filter((k) => !type.fields.some((f) => f.fieldId === k));
+        if (missing.length || unknown.length) return err(400, `bad fields: ${[...missing.map((f) => f.fieldId), ...unknown].join(', ')}`);
+      }
       const key = `PF-${100 + jira.issues.size + 1}`;
       const issue = jira.addIssue(key, { summary: body.requestFieldValues.summary, description: body.requestFieldValues.description });
       issue.raisedAs = as;
@@ -190,6 +215,12 @@ function createJira() {
       return ok({ issueKey: key, issueId: issue.id }, 201);
     }
     if (p === '/rest/api/3/myself') return ok(jira.me);
+    if (p === '/rest/api/3/project' && method === 'POST') {
+      const proj = { id: String(10100 + jira.projects.length), key: body.key, name: body.name, template: body.projectTemplateKey };
+      jira.projects.push(proj);
+      jira.desks.push({ id: String(50 + jira.desks.length), projectId: proj.id });
+      return ok({ id: Number(proj.id), key: proj.key }, 201);
+    }
     return err(404, `no fake for ${method} ${p}`);
   }
 
@@ -198,9 +229,10 @@ function createJira() {
       const method = opts.method ?? 'GET';
       const url = new URL(String(path), 'https://jira.test');
       const body = opts.body === undefined ? undefined : JSON.parse(opts.body);
-      jira.requests.push({ as, method, path: url.pathname, query: Object.fromEntries(url.searchParams), body });
+      const headers = opts.headers ?? {};
+      jira.requests.push({ as, method, path: url.pathname, query: Object.fromEntries(url.searchParams), body, headers });
       if (jira.onRequest) await jira.onRequest({ as, method, url, body });
-      const res = jira.override?.({ as, method, url, body }) ?? handle(as, method, url, body);
+      const res = jira.override?.({ as, method, url, body }) ?? handle(as, method, url, body, headers);
       const text = res.body === null || res.body === undefined ? '' : JSON.stringify(res.body);
       return { status: res.status, ok: res.status >= 200 && res.status < 300, text: async () => text };
     },

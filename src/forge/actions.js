@@ -3,9 +3,10 @@
 
 import { clockTime, JIRA_PRIORITY } from './adf.js';
 import { applyBatchDecision, applyReportDecision } from './decide.js';
-import { createRequest, requestTypes, serviceDeskIdOf } from './jira.js';
+import { createRequest, serviceDeskIdOf } from './jira.js';
 import { findReport, reportDecisions } from './ops.js';
 import { reportFromText } from './parse.js';
+import { floorRequestType } from './requesttype.js';
 import { loadState, setConfig } from './storage.js';
 import { triageNow } from './trigger.js';
 import { describeReport, handoverView, markdownView, money, refOf, shrinkView, zoneView } from './views.js';
@@ -128,15 +129,19 @@ export async function reportIssueAction(payload) {
     if (!config.projectId) return { error: 'No service project is connected yet. Open the Produce Floor page in Jira and connect one first.' };
     const serviceDeskId = config.serviceDeskId ?? (await serviceDeskIdOf(config.projectId));
     if (!serviceDeskId) return { error: 'The connected project has no customer portal yet. Try again in a minute.' };
-    let requestTypeId = config.requestTypeId;
+    // Set-up keeps a request type that needs only a summary. A project
+    // connected before that looks for one now, without adding any.
+    let { requestTypeId, requestTypeFields: fields } = config;
     if (!requestTypeId) {
-      const types = await requestTypes(serviceDeskId);
-      if (types.length === 0) return { error: 'The connected portal has no request type to raise this under.' };
-      requestTypeId = types[0].id;
-      await setConfig({ requestTypeId });
+      const type = await floorRequestType(serviceDeskId, { as: 'user', create: false });
+      if (!type.id) return { error: `${type.note} Or open Produce Floor in Jira and connect the project again so set-up can add it.` };
+      ({ id: requestTypeId, fields } = type);
+      await setConfig({ requestTypeId, requestTypeFields: fields ?? null });
     }
     const summary = what.length > 200 ? `${what.slice(0, 197)}...` : what;
-    const created = await createRequest({ serviceDeskId, requestTypeId, summary, description: what });
+    // A type without a description field refuses one.
+    const description = Array.isArray(fields) && !fields.includes('description') ? undefined : what;
+    const created = await createRequest({ serviceDeskId, requestTypeId, summary, description });
     const key = created.issueKey;
     const r = await triageNow(key);
     if (!r) return { raised: true, ticket: key, triage: 'Raised; it is triaged within a few seconds.' };
