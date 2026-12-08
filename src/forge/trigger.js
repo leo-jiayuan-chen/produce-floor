@@ -1,7 +1,8 @@
 // Jira events for the configured service project:
 //   created   -> read the request, triage it, write the result back to Jira
 //   commented -> a request that was missing details is read again with the reply
-//   updated   -> a request moved to Done in Jira closes the report here too
+//   updated   -> a request moved to Done in Jira closes the report here too;
+//                reopened in Jira, it opens here again unless stock was booked
 //   deleted   -> the report leaves the floor without booking anything
 
 import { adfToText, askForInfoComment, decisionComment, JIRA_PRIORITY, triageComment } from './adf.js';
@@ -14,6 +15,7 @@ import { reportFromRequest } from './parse.js';
 import { getConfig, getReport, loadState, newLedgerId, saveLedgerEntry, saveReport, withLock } from './storage.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const toIso = (at) => new Date(at).toISOString();
 
 const inProject = (config, issue) =>
   Boolean(config.projectId) && String(issue?.fields?.project?.id ?? '') === String(config.projectId);
@@ -93,21 +95,27 @@ async function triageIssue(key, config, { panel, replies = [], asked = null }) {
   }
 
   const note = [summary, description].filter(Boolean).join(' · ').slice(0, 500) || null;
-  const report = intakeReport({
-    id: key,
-    createdAt: issue.fields.created ?? new Date(),
-    fields: parsed.report,
-    extra: {
-      issueKey: key,
-      issueId: issue.id,
-      source: 'jira',
-      parsedFrom: replies.length ? `${parsed.source}+reply` : parsed.source,
-      note,
-      reportedBy: issue.fields.reporter?.accountId ?? null,
-    },
-  }, state);
-  await saveReport(report);
-  await writeTriage(key, report, state, config);
+  // One request at a time from reading the floor to saving the report, so two
+  // people reporting the same gap a second apart see each other.
+  const { report, fresh } = await withLock('intake', async () => {
+    const latest = await loadState();
+    const made = intakeReport({
+      id: key,
+      createdAt: issue.fields.created ?? new Date(),
+      fields: parsed.report,
+      extra: {
+        issueKey: key,
+        issueId: issue.id,
+        source: 'jira',
+        parsedFrom: replies.length ? `${parsed.source}+reply` : parsed.source,
+        note,
+        reportedBy: issue.fields.reporter?.accountId ?? null,
+      },
+    }, latest);
+    await saveReport(made);
+    return { report: made, fresh: latest };
+  }, { waitMs: 15000 });
+  await writeTriage(key, report, fresh, config);
 }
 
 /** Priority, assignee, triage property and the internal note, each on its own. */
@@ -165,9 +173,14 @@ async function onUpdated(event) {
   if (!statusChange) return;
   const key = event.issue.key;
   const stored = await getReport(key);
-  if (!stored || stored.status === 'done') return;
+  if (!stored) return;
   const issue = await getIssue(key);
-  if (issue.fields.status?.statusCategory?.key !== 'done') return;
+  const closedInJira = issue.fields.status?.statusCategory?.key === 'done';
+  if (stored.status === 'done') {
+    if (!closedInJira) await onReopened(key, stored);
+    return;
+  }
+  if (!closedInJira) return;
   const now = new Date();
   await withLock(`r:${key.toUpperCase()}`, async () => {
     const state = await loadState({ now });
@@ -191,6 +204,28 @@ async function onUpdated(event) {
       await addComment(key, decisionComment({ label: out.label, byName, via: 'when the request was closed', ledgerEntry: out.ledgerEntry }));
     }
     console.log(`${key}: closed in Jira as ${out.decision}`);
+  });
+}
+
+/** Open again: the request was reopened in Jira after it was closed. */
+export function reopenedReport(stored, now) {
+  // Booked stock stays booked (reopening does not undo a dump), and a deleted request stays gone.
+  if (stored.ledgerId || stored.resolution === 'deleted') return null;
+  const { resolvedAt, resolvedBy, resolution, decision, closedIn, ...rest } = stored;
+  return { ...rest, status: 'open', reopenedAt: toIso(now) };
+}
+
+async function onReopened(key, stored) {
+  await withLock(`r:${key.toUpperCase()}`, async () => {
+    const current = (await getReport(key)) ?? stored;
+    if (current.status !== 'done') return;
+    const next = reopenedReport(current, new Date());
+    if (!next) {
+      console.log(`${key}: reopened in Jira; ${current.ledgerId ? 'its stock is already booked, so it stays closed here' : 'it was deleted'}`);
+      return;
+    }
+    await saveReport(next);
+    console.log(`${key}: reopened in Jira, open on the floor again`);
   });
 }
 
