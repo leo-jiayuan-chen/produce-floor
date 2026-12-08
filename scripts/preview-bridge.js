@@ -24,8 +24,10 @@ const floor = () => {
   return { floor: floorView(state, { now, config: state.config }), me: { staffId: linked ? linked[0] : null } };
 };
 
+let rev = 1;
 const handlers = {
-  getFloor: floor,
+  getFloor: () => ({ ...floor(), rev }),
+  floorRev: () => ({ rev }),
   decide: ({ ref, decision }) => {
     const now = clock();
     const by = actingStaffId(state, { accountId: 'me', now });

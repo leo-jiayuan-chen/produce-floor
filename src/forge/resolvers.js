@@ -5,7 +5,7 @@ import * as resolverModule from '@forge/resolver';
 import { applyBatchDecision, applyReportDecision } from './decide.js';
 import { createServiceProject, getProject, listServiceDesks, myPermissions, myself, serviceDeskIdOf } from './jira.js';
 import { panelShows } from './panel.js';
-import { getConfig, loadCatalog, loadDemoStore, loadState, setConfig } from './storage.js';
+import { getConfig, getRev, loadCatalog, loadDemoStore, loadState, setConfig } from './storage.js';
 import { floorView } from './views.js';
 
 // @forge/resolver is CommonJS. Under "type": "module" its default import is
@@ -22,7 +22,7 @@ async function floorFor(accountId) {
   const floor = floorView(state, { now, config });
   // What people wrote on the requests is only for those who can see the project.
   if (config.projectId && !(await canBrowse(config.projectId))) floor.items = floor.items.map(({ note, ...rest }) => rest);
-  return { floor, me: { staffId: linked ? linked[0] : null } };
+  return { floor, me: { staffId: linked ? linked[0] : null }, rev: state.rev };
 }
 
 async function canBrowse(projectId) {
@@ -47,6 +47,9 @@ const safe = (name, fn) => async (req) => {
 const floor = new Resolver();
 
 floor.define('getFloor', safe('getFloor', async (_p, ctx) => floorFor(ctx.accountId)));
+
+// One small read: an open page asks this each minute and reloads only on a change.
+floor.define('floorRev', safe('floorRev', async () => ({ rev: await getRev() })));
 
 floor.define('decide', safe('decide', async ({ ref, decision }, ctx) => {
   if (!ref) return { error: 'No item given' };

@@ -26,6 +26,24 @@ const HIST = 'pd:hist:';
 const REPORT = 'pd:r:';
 const LEDGER = 'pd:l:';
 const CATALOG = 'pd:catalog';
+// Bumped on every write the floor shows, so an open page can ask "anything
+// new?" with one tiny read instead of reading the whole store each minute.
+const REV = 'pd:rev';
+const touch = () => kvs.set(REV, Date.now());
+
+/** The store's revision: changes whenever something the floor shows changes. */
+export async function getRev() {
+  return (await kvs.get(REV)) ?? 0;
+}
+
+// The history is the same until the demo store is reloaded (a new gen), so a
+// warm function keeps it instead of reading ~400 KB from storage every call.
+/** @type {{gen: string|number, history: any}|null} */
+let historyCache = null;
+/** Forget the kept history (tests; a cold function starts without it anyway). */
+export function dropHistoryCache() {
+  historyCache = null;
+}
 /** Bump when the seed changes, so a site still holding the old demo store regenerates it. */
 const VERSION = 3;
 
@@ -55,6 +73,7 @@ export async function getConfig() {
 export async function setConfig(patch) {
   const next = { ...(await getConfig()), ...patch };
   await kvs.set(CONFIG, next);
+  await touch();
   return next;
 }
 
@@ -121,6 +140,7 @@ export async function loadDemoStore(now = new Date()) {
   await inParallel(kept.map((r) => unlinkDemo(r, keptIds)).filter(Boolean), 10, (r) => kvs.set(REPORT + r.id, r));
 
   await kvs.set(META, { version: VERSION, gen, chunks: chunks.length, asOf: now.toISOString(), loadedAt: new Date().toISOString() });
+  await touch();
   if (old && old.gen !== gen) {
     await inParallel([...Array(old.chunks).keys()], 4, (i) => kvs.delete(`${HIST}${old.gen}:${i}`));
   }
@@ -162,25 +182,32 @@ export async function loadState({ now = new Date() } = {}) {
       await loadDemoStore(now);
       meta = await kvs.get(META);
     }
-    const [chunks, batches, liveReports, liveLedger, config] = await Promise.all([
-      Promise.all([...Array(meta.chunks).keys()].map((i) => kvs.get(`${HIST}${meta.gen}:${i}`))),
+    // Keyed by when it was loaded as well, so a reload for the same moment still reads afresh.
+    const genKey = `${meta.gen}|${meta.loadedAt ?? ''}`;
+    const cached = historyCache && historyCache.gen === genKey ? historyCache.history : null;
+    const [chunks, batches, liveReports, liveLedger, config, rev] = await Promise.all([
+      cached ? null : Promise.all([...Array(meta.chunks).keys()].map((i) => kvs.get(`${HIST}${meta.gen}:${i}`))),
       kvs.get(BATCHES),
       listPrefix(REPORT),
       listPrefix(LEDGER),
       getConfig(),
+      getRev(),
     ]);
     // A reload replaced the history between reading meta and its chunks.
-    if (chunks.some((c) => typeof c !== 'string')) continue;
-    const history = joinJson(chunks);
+    if (chunks && chunks.some((c) => typeof c !== 'string')) continue;
+    if (chunks) historyCache = { gen: genKey, history: joinJson(chunks) };
+    // Callers may change what they get; the cached copy must not change with it.
+    const history = structuredClone(/** @type {any} */ (historyCache).history);
     const reports = mergeReports(history.reports, liveReports.map((e) => e.value));
     const ledger = mergeLedger(history.ledger, liveLedger.map((e) => e.value));
-    return { ...history, batches: batches ?? [], reports, ledger, config, meta };
+    return { ...history, batches: batches ?? [], reports, ledger, config, meta, rev };
   }
   throw new Error('The demo store changed while it was being read; try again');
 }
 
 export async function saveReport(report) {
   await kvs.set(REPORT + report.id, report);
+  await touch();
 }
 
 export async function getReport(id) {
@@ -189,10 +216,12 @@ export async function getReport(id) {
 
 export async function saveLedgerEntry(entry) {
   await kvs.set(LEDGER + entry.id, entry);
+  await touch();
 }
 
 export async function saveBatches(batches) {
   await kvs.set(BATCHES, batches);
+  await touch();
 }
 
 /** Ledger ids written by the app: time-ordered and unique enough per site. */

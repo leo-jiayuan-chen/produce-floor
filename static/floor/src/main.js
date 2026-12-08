@@ -40,6 +40,10 @@ const AVATAR = ['#6E5DC6', '#0C66E4', '#1F845A', '#227D9B', '#943D73', '#A54800'
 /* ---------- state ---------- */
 let D = null;            // adapted floor payload
 let ME = { staffId: null };
+// What the page last loaded: the store's revision and when, so the minute
+// check can skip reloading the whole floor when nothing changed.
+const SEEN = { rev: null, at: 0 };
+const seen = (res) => { SEEN.rev = res.rev ?? null; SEEN.at = Date.now(); };
 const UI = { view: 'status', selected: null, busy: false, rovo: false, setupOpen: false, projects: null, resetArmed: false, error: null };
 
 function adapt(f) {
@@ -136,7 +140,7 @@ async function call(name, payload = {}) {
 function take(res) {
   if (res.error) { UI.error = res.error; renderError(); return false; }
   UI.error = res.done?.jira ? `Saved here, but the Jira request was not updated: ${res.done.jira}` : null;
-  if (res.floor) { D = adapt(res.floor); ME = res.me ?? ME; }
+  if (res.floor) { D = adapt(res.floor); ME = res.me ?? ME; seen(res); }
   renderAll();
   return true;
 }
@@ -146,6 +150,7 @@ async function refresh() {
   const v = version;
   const res = await call('getFloor');
   if (res.error || !res.floor || v !== version || UI.busy) return;
+  seen(res);
   D = adapt(res.floor);
   ME = res.me ?? ME;
   renderAll();
@@ -911,8 +916,24 @@ function quiet() {
   const a = document.activeElement;
   return !document.hidden && !UI.busy && (!a || a === document.body) && !document.querySelector('details[open]');
 }
-setInterval(() => { if (quiet()) refresh(); }, 60_000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+// Each minute: one tiny read to see whether anything changed; the whole floor
+// is read again only then, or every five minutes so due times stay right.
+setInterval(async () => {
+  if (!quiet()) return;
+  if (Date.now() - SEEN.at < 5 * 60_000 && SEEN.rev !== null) {
+    const r = await call('floorRev');
+    if (r.error || r.rev === SEEN.rev) return;
+  }
+  refresh();
+}, 60_000);
+// Back on the tab: reload only if it has been a while or something changed.
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden) return;
+  if (Date.now() - SEEN.at < 60_000) return;
+  const r = await call('floorRev');
+  if (!r.error && r.rev === SEEN.rev && Date.now() - SEEN.at < 5 * 60_000) return;
+  refresh();
+});
 
 async function boot() {
   const res = await call('getFloor');
@@ -922,6 +943,7 @@ async function boot() {
     renderError();
     return;
   }
+  seen(res);
   D = adapt(res.floor);
   ME = res.me ?? ME;
   renderAll();

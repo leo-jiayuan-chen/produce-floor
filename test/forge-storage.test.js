@@ -103,7 +103,38 @@ test('a history read torn by a reload is retried, and one that stays torn is rep
   }
   const meta = await fakes.kvs.kvs.get('pd:meta');
   fakes.kvs.data.delete(`pd:hist:${meta.gen}:0`);
+  storage.dropHistoryCache();
   await assert.rejects(storage.loadState({ now: NOW }), /changed while it was being read/);
+});
+
+test('a warm function reads the history once per demo load, and callers cannot change the kept copy', T, async () => {
+  fakes.reset();
+  storage.dropHistoryCache();
+  await storage.loadDemoStore(NOW);
+  const histReads = () => fakes.kvs.calls.filter((c) => c.op === 'get' && String(c.key).startsWith('pd:hist:')).length;
+  const first = await storage.loadState({ now: NOW });
+  const afterFirst = histReads();
+  assert.ok(afterFirst > 0);
+  first.products.length = 0;
+  const second = await storage.loadState({ now: NOW });
+  assert.equal(histReads(), afterFirst, 'no second read of the history');
+  assert.ok(second.products.length > 0, 'the kept copy did not change');
+  // A reload is a new generation: read again.
+  await storage.loadDemoStore(NOW);
+  await storage.loadState({ now: NOW });
+  assert.ok(histReads() > afterFirst);
+});
+
+test('every write the floor shows moves the revision an open page checks', T, async () => {
+  fakes.reset();
+  const before = await storage.getRev();
+  await storage.setConfig({ projectId: '1' });
+  const a = await storage.getRev();
+  assert.notEqual(a, before);
+  await new Promise((r) => setTimeout(r, 2));
+  await storage.saveReport({ id: 'PF-1', status: 'open' });
+  assert.ok((await storage.getRev()) >= a);
+  assert.ok(fakes.kvs.calls.some((c) => c.op === 'set' && c.key === 'pd:rev'));
 });
 
 test('settings patches merge, and no settings read as empty', T, async () => {
