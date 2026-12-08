@@ -55,6 +55,21 @@ async function onCreated(event, config) {
   });
 }
 
+/**
+ * Triage a request straight away (raised from Rovo) instead of waiting for the
+ * created event; the event, when it comes, finds it done. Returns the report.
+ */
+export async function triageNow(key) {
+  const config = await getConfig();
+  await withLock(`t:${key}`, async () => {
+    const existing = await getReport(key);
+    if (existing?.jira) return;
+    if (existing) await writeTriage(key, existing, await loadState(), config);
+    else await triageIssue(key, config, { panel: null });
+  });
+  return getReport(key);
+}
+
 /** A reply on a request the app asked about: read it again with everything said so far. */
 async function onCommented(event, config) {
   const key = event.issue.key;

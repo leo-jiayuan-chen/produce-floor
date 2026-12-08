@@ -167,6 +167,21 @@ export async function serviceDeskIdOf(projectId, as = 'app') {
   return null;
 }
 
+/** Request types on a service desk (first page is plenty for picking one). */
+export async function requestTypes(serviceDeskId, as = 'user') {
+  const out = await call('List request types', route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype?limit=50`, { as });
+  return (out?.values ?? []).map((t) => ({ id: String(t.id), name: t.name }));
+}
+
+/** Raise a request on the portal as the signed-in user. @returns {Promise<{issueKey: string, issueId: string}>} */
+export async function createRequest({ serviceDeskId, requestTypeId, summary, description }) {
+  return call('Raise request', route`/rest/servicedeskapi/request`, {
+    method: 'POST',
+    as: 'user',
+    body: { serviceDeskId, requestTypeId, requestFieldValues: { summary, description } },
+  });
+}
+
 export async function myself(as = 'user') {
   return call('Read current user', route`/rest/api/3/myself`, { as });
 }

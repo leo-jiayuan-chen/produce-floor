@@ -1,10 +1,14 @@
 // Rovo actions (also served over MCP). Each returns compact JSON built from
 // the live store; errors come back as { error } so the agent can say so.
 
+import { clockTime, JIRA_PRIORITY } from './adf.js';
 import { applyBatchDecision, applyReportDecision } from './decide.js';
-import { findReport } from './ops.js';
-import { loadState } from './storage.js';
-import { handoverView, markdownView, money, refOf, shrinkView, zoneView } from './views.js';
+import { createRequest, requestTypes, serviceDeskIdOf } from './jira.js';
+import { findReport, reportDecisions } from './ops.js';
+import { reportFromText } from './parse.js';
+import { loadState, setConfig } from './storage.js';
+import { triageNow } from './trigger.js';
+import { describeReport, handoverView, markdownView, money, refOf, shrinkView, zoneView } from './views.js';
 
 const input = (payload, name) => {
   const v = payload?.[name] ?? payload?.inputs?.[name];
@@ -104,4 +108,61 @@ function normalise(decision) {
     fixed: 'done', mopped: 'done', reprinted: 'done', mop: 'done', reprint: 'done',
   };
   return map[decision] ?? decision;
+}
+
+/**
+ * Raise a floor report from chat: read what the person said, ask for what is
+ * missing, otherwise raise it on the connected portal as them and triage it
+ * straight away, so the answer can say what happens next.
+ */
+export async function reportIssueAction(payload) {
+  return run('report', payload, async () => {
+    const what = input(payload, 'what');
+    if (!what) return { error: 'What happened? Say the product or spot, what is wrong and how much.' };
+    const state = await loadState({ now: new Date() });
+    const { report, missing } = reportFromText(what, state);
+    if (missing.length > 0) {
+      return { raised: false, stillNeeded: missing, understoodSoFar: understood(state, report) };
+    }
+    const config = state.config ?? {};
+    if (!config.projectId) return { error: 'No service project is connected yet. Open the Produce Floor page in Jira and connect one first.' };
+    const serviceDeskId = config.serviceDeskId ?? (await serviceDeskIdOf(config.projectId));
+    if (!serviceDeskId) return { error: 'The connected project has no customer portal yet. Try again in a minute.' };
+    let requestTypeId = config.requestTypeId;
+    if (!requestTypeId) {
+      const types = await requestTypes(serviceDeskId);
+      if (types.length === 0) return { error: 'The connected portal has no request type to raise this under.' };
+      requestTypeId = types[0].id;
+      await setConfig({ requestTypeId });
+    }
+    const summary = what.length > 200 ? `${what.slice(0, 197)}...` : what;
+    const created = await createRequest({ serviceDeskId, requestTypeId, summary, description: what });
+    const key = created.issueKey;
+    const r = await triageNow(key);
+    if (!r) return { raised: true, ticket: key, triage: 'Raised; it is triaged within a few seconds.' };
+    const after = await loadState({ now: new Date() });
+    const assignee = r.assigneeId ? after.staff.find((s) => s.id === r.assigneeId)?.name ?? r.assigneeId : null;
+    return {
+      raised: true,
+      ticket: key,
+      report: describeReport(after, r),
+      priority: `${r.priority} (${JIRA_PRIORITY[r.priority]} in Jira)`,
+      assignee: assignee ?? 'nobody on shift; it waits for the next shift',
+      dueBy: clockTime(r.dueAt, after.store),
+      atRisk: money(r.atRiskCents ?? 0),
+      suggestedAction: reportDecisions(after, r)[0]?.label ?? null,
+      possibleDuplicateOf: r.duplicateOf ?? null,
+    };
+  });
+}
+
+/** What the parser got so far, in words, so the agent can confirm it while asking. */
+function understood(state, report) {
+  const parts = [];
+  if (report.type) parts.push(report.type);
+  if (report.productId) parts.push(state.products.find((p) => p.id === report.productId)?.name ?? report.productId);
+  if (report.zoneId) parts.push(`in ${state.zones.find((z) => z.id === report.zoneId)?.name ?? report.zoneId}`);
+  if (report.qty) parts.push(`qty ${report.qty}`);
+  if (report.grade) parts.push(`grade ${report.grade}`);
+  return parts.join(', ') || null;
 }

@@ -89,3 +89,39 @@ test('the reply says whether Jira was updated', T, async () => {
   const ok = await actions.recordDecisionAction({ ref: 'PF-2', decision: 'done' });
   assert.equal(ok.jira, 'comment added, moved to Resolved');
 });
+
+test('a problem told to Rovo is raised on the portal as that person and triaged at once', T, async () => {
+  fakes.reset();
+  await storage.setConfig({ projectId: '10000', serviceDeskId: '7' });
+  const out = await actions.reportIssueAction({ what: '6 punnets of strawberries gone mouldy in the berry chiller' });
+  assert.equal(out.raised, true, out.error);
+  const issue = fakes.jira.issues.get(out.ticket);
+  assert.equal(issue.raisedAs, 'user');
+  assert.equal(issue.requestTypeId, '5');
+  assert.match(out.priority, /^P2 \(High in Jira\)$/);
+  assert.match(out.report, /Strawberries/);
+  assert.ok(out.atRisk.cents > 0);
+  assert.ok(out.dueBy);
+  const saved = await storage.getReport(out.ticket);
+  assert.equal(saved.productId, 'strawberry');
+  assert.ok(saved.jira, 'written back to Jira');
+  // The request type is remembered for next time.
+  assert.equal((await storage.getConfig()).requestTypeId, '5');
+});
+
+test('a vague report raises nothing and says what is still needed', T, async () => {
+  fakes.reset();
+  await storage.setConfig({ projectId: '10000', serviceDeskId: '7' });
+  const out = await actions.reportIssueAction({ what: 'something is off with the strawberries' });
+  assert.equal(out.raised, false);
+  assert.ok(out.stillNeeded.length > 0);
+  assert.match(out.understoodSoFar, /Strawberries/);
+  assert.equal(fakes.jira.issues.size, 0);
+  assert.match((await actions.reportIssueAction({})).error, /What happened/);
+});
+
+test('with no project connected, raising a report says how to connect one', T, async () => {
+  fakes.reset();
+  const out = await actions.reportIssueAction({ what: 'water on the floor by the bananas, slippery' });
+  assert.match(out.error, /connect one first/);
+});

@@ -176,6 +176,16 @@ function createJira() {
       const proj = jira.projects.find((x) => x.id === m[1] || x.key === m[1]);
       return proj ? ok(proj) : err(404);
     }
+    if ((m = /^\/rest\/servicedeskapi\/servicedesk\/([^/]+)\/requesttype$/.exec(p))) {
+      return ok({ values: jira.requestTypes ?? [{ id: '5', name: 'Report a problem' }] });
+    }
+    if (p === '/rest/servicedeskapi/request' && method === 'POST') {
+      const key = `PF-${100 + jira.issues.size + 1}`;
+      const issue = jira.addIssue(key, { summary: body.requestFieldValues.summary, description: body.requestFieldValues.description });
+      issue.raisedAs = as;
+      issue.requestTypeId = body.requestTypeId;
+      return ok({ issueKey: key, issueId: issue.id }, 201);
+    }
     if (p === '/rest/api/3/myself') return ok(jira.me);
     return err(404, `no fake for ${method} ${p}`);
   }

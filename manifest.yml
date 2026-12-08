@@ -20,6 +20,7 @@ modules:
         3. Shift handover notes (get-shift-handover).
         4. Status of one zone (get-zone-status).
         5. Recording what was done: dumped, marked down, bagged, restocked, out until delivery, mopped, reprinted (record-decision).
+        6. Raising a new floor report from what someone tells you (report-floor-issue).
 
 
         Steps
@@ -48,6 +49,15 @@ modules:
 
         - When someone says they did something, find the item's ref in the latest
         data, confirm the item and the action, then call record-decision.
+
+        - When someone describes a new problem on the floor ("6 punnets of
+        strawberries gone mouldy in the berry chiller", "water on the floor by
+        the bananas"), call report-floor-issue with their words. If it comes
+        back with stillNeeded, ask for exactly those things in one short
+        question, then call it again with everything they said. When it is
+        raised, give the ticket, priority, who has it, the due time, the money
+        at risk and the suggested action. Do not raise the same thing twice; if
+        possibleDuplicateOf is set, say so.
 
 
         Guardrails
@@ -79,6 +89,7 @@ modules:
         - get-shift-handover
         - get-zone-status
         - record-decision
+        - report-floor-issue
       skills:
         - produce-floor-rules
   rovo:skill:
@@ -92,6 +103,7 @@ modules:
           - get-shift-handover
           - get-zone-status
           - record-decision
+          - report-floor-issue
   rovo:mcp:
     - key: produce-floor-mcp
       name: Produce Floor
@@ -170,6 +182,21 @@ modules:
           type: string
           required: false
           description: done, restock, out_until_delivery, markdown30, markdown50, value_bag, juicing, dump or duplicate. Empty takes the recommended one.
+    - key: report-floor-issue
+      name: Raise a floor report
+      function: reportIssueAction
+      actionVerb: CREATE
+      description: >
+        Raise a new floor report (damaged stock, an empty gap, a price tag
+        problem or a hazard) from what someone said, as a request on the
+        connected service project, and triage it straight away. If details are
+        missing it raises nothing and says what is still needed.
+      inputs:
+        what:
+          title: What happened
+          type: string
+          required: true
+          description: The person's own words, with the product or spot, what is wrong and how much (for example "6 punnets of strawberries mouldy in the berry chiller").
   jira:globalPage:
     - key: produce-floor
       title: Produce Floor
@@ -210,6 +237,8 @@ modules:
       handler: index.handoverAction
     - key: zoneAction
       handler: index.zoneAction
+    - key: reportIssueAction
+      handler: index.reportIssueAction
     - key: recordDecisionAction
       handler: index.recordDecisionAction
     - key: onInstalled
@@ -233,6 +262,7 @@ permissions:
     - read:jira-user
     - manage:jira-configuration
     - read:servicedesk-request
+    - write:servicedesk-request
   content:
     styles:
       - unsafe-inline
