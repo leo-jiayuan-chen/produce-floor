@@ -100,7 +100,7 @@ function report() {
 }
 
 // One report is one crate or one shelf, not a pallet.
-const MAX_QTY = { kg: 50, other: 100 };
+const MAX_QTY = { kg: 200, other: 300 }; // same as MAX_REPORT_QTY in src/domain/triage.js
 const maxQty = () => (product()?.unit === 'kg' ? MAX_QTY.kg : MAX_QTY.other);
 function qtyOk() {
   const n = Number(F.qty);

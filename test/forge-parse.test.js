@@ -88,10 +88,10 @@ test('a quantity too big for one report is asked again, not triaged', () => {
   const loose = ctx.products.find((p) => p.unit === 'kg');
   const each = ctx.products.find((p) => p.unit !== 'kg');
   const base = (p, qty) => ({ type: 'damaged', zoneId: p.zoneId, productId: p.id, grade: 'B', qty });
-  assert.deepEqual(missingFields(base(loose, 50), ctx), []);
-  assert.match(missingFields(base(loose, 50.5), ctx)[0], /up to 50 kg/);
-  assert.deepEqual(missingFields(base(each, 100), ctx), []);
-  assert.match(missingFields(base(each, 101), ctx)[0], /up to 100 whole items/);
+  assert.deepEqual(missingFields(base(loose, 200), ctx), []);
+  assert.match(missingFields(base(loose, 200.5), ctx)[0], /up to 200 kg/);
+  assert.deepEqual(missingFields(base(each, 300), ctx), []);
+  assert.match(missingFields(base(each, 301), ctx)[0], /up to 300 whole items/);
   assert.match(missingFields(base(each, 2.5), ctx)[0], /whole items/);
   assert.match(missingFields(base(each, 15000000000000), ctx)[0], /split anything bigger/);
   assert.match(reportFromText(`15000000000000 punnets strawberries mouldy`, ctx).missing.join(' '), /split anything bigger/);

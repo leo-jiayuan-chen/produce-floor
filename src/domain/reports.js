@@ -319,17 +319,18 @@ const HANDOVER_GRACE_MINUTES = 30;
 /**
  * Start of "this shift" for a handover: the earliest start among the shifts
  * running now or ended in the last half hour (the late shift writing its
- * handover at 22:00 as the night fill comes on), or local midnight when
- * nobody is or was just on.
+ * handover at 22:00 as the night fill comes on). With nobody on, the last
+ * shift that was on in the past day; local midnight only if there was none.
  * @param {{staff: StaffMember[], shifts: Shift[], now: Date|string|number, store: Partial<Store>}} args
  */
 export function currentShiftStart({ staff, shifts, now, store }) {
   const tz = storeTimeZone(store);
-  const earlier = new Date(toDate(now).getTime() - HANDOVER_GRACE_MINUTES * 60_000);
-  const starts = [
-    ...onShift({ staff, shifts, now, timeZone: tz }).map((e) => shiftStartedAt(e.shift, now, tz).getTime()),
-    ...onShift({ staff, shifts, now: earlier, timeZone: tz }).map((e) => shiftStartedAt(e.shift, earlier, tz).getTime()),
-  ];
+  const nowMs = toDate(now).getTime();
+  const startsAt = (at) => onShift({ staff, shifts, now: at, timeZone: tz }).map((e) => shiftStartedAt(e.shift, at, tz).getTime());
+  // Up to and including half an hour after a shift ends.
+  const earlier = new Date(nowMs - HANDOVER_GRACE_MINUTES * 60_000 - 1);
+  let starts = [...startsAt(new Date(nowMs)), ...startsAt(earlier)];
+  for (let back = 15; starts.length === 0 && back <= 24 * 60; back += 15) starts = startsAt(new Date(nowMs - back * 60_000));
   if (starts.length === 0) return localToUtc(dateKeyFromDayNumber(localDayNumber(now, tz)), 0, tz);
   return new Date(Math.min(...starts));
 }

@@ -314,16 +314,20 @@ const shifts = [
   { id: 'tue-S03', staffId: 'S03', weekday: 2, start: '14:00', end: '22:00' },
 ];
 
-test('current shift start: the earliest start among the shifts on now, else local midnight', () => {
-  assert.equal(currentShiftStart({ staff, shifts, now: syd('2026-12-15 15:00'), store }).toISOString(), syd('2026-12-15 14:00'));
+test('current shift start: the earliest start among the shifts on now or just ended, else the last one on', () => {
+  assert.equal(currentShiftStart({ staff, shifts, now: syd('2026-12-15 15:01'), store }).toISOString(), syd('2026-12-15 14:00'));
   assert.equal(currentShiftStart({ staff, shifts, now: syd('2026-12-15 14:15'), store }).toISOString(), syd('2026-12-15 06:00'));
-  assert.equal(currentShiftStart({ staff, shifts, now: syd('2026-12-15 23:00'), store }).toISOString(), syd('2026-12-15 00:00'));
+  // Nobody on: the last shift that was on, not midnight; with no shifts at all, midnight.
+  assert.equal(currentShiftStart({ staff, shifts, now: syd('2026-12-15 23:00'), store }).toISOString(), syd('2026-12-15 14:00'));
+  assert.equal(currentShiftStart({ staff, shifts: [], now: syd('2026-12-15 23:00'), store }).toISOString(), syd('2026-12-15 00:00'));
+  // Exactly half an hour after the end still counts.
+  assert.equal(currentShiftStart({ staff, shifts, now: syd('2026-12-15 15:00'), store }).toISOString(), syd('2026-12-15 06:00'));
   // Just after a shift ends, its handover still covers that shift.
   assert.equal(currentShiftStart({ staff, shifts, now: syd('2026-12-15 22:10'), store }).toISOString(), syd('2026-12-15 14:00'));
   assert.equal(currentShiftStart({ staff, shifts, now: syd('2026-12-15 14:45'), store }).toISOString(), syd('2026-12-15 06:00'));
   const night = [...shifts, { id: 'tue-S04n', staffId: 'S04', weekday: 2, start: '22:00', end: '04:00' }];
   assert.equal(currentShiftStart({ staff, shifts: night, now: syd('2026-12-15 22:00'), store }).toISOString(), syd('2026-12-15 14:00'));
-  assert.equal(currentShiftStart({ staff, shifts: night, now: syd('2026-12-15 22:30'), store }).toISOString(), syd('2026-12-15 22:00'));
+  assert.equal(currentShiftStart({ staff, shifts: night, now: syd('2026-12-15 22:31'), store }).toISOString(), syd('2026-12-15 22:00'));
 });
 
 const R = (id, fields) => ({ id, status: 'open', createdAt: syd('2026-12-15 16:00'), ...fields });

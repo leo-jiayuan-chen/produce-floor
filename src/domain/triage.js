@@ -78,7 +78,7 @@ const ISSUE_TEXT = { missing: 'missing label', wrong_price: 'wrong price', wrong
 const byString = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** One report covers one crate or one shelf. Anything bigger is split, and the cap keeps money far from overflow. */
-export const MAX_REPORT_QTY = Object.freeze({ kg: 50, other: 100 });
+export const MAX_REPORT_QTY = Object.freeze({ kg: 200, other: 300 }); // a cold-room failure can take out a pallet
 export const MAX_FACINGS = 50;
 export const maxReportQty = (unit) => (unit === 'kg' ? MAX_REPORT_QTY.kg : MAX_REPORT_QTY.other);
 

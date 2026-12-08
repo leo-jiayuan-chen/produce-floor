@@ -357,7 +357,7 @@ export function createDemoStore({ seed = DEFAULT_SEED, now, liveSamples = [] } =
         sample.zoneId === report.zoneId &&
         (sample.type === 'hazard' || sample.productId === report.productId) &&
         // A gap waiting for the delivery catches repeats for up to a day.
-        nowMs - t <= (sample.type === 'gap' ? 24 * 60 : settings.duplicateWindowMinutes[/** @type {'damaged'} */ (sample.type)] + SAMPLE_LEAD_MINUTES) * MS_PER_MINUTE,
+        nowMs - t <= ((sample.type === 'gap' ? 24 * 60 : settings.duplicateWindowMinutes[/** @type {'damaged'} */ (sample.type)]) + SAMPLE_LEAD_MINUTES) * MS_PER_MINUTE,
     );
   const today = localDayNumber(nowDate, tz);
   const firstDay = today - HISTORY_DAYS;
