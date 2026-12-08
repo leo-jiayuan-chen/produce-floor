@@ -8,8 +8,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test",
-    "coverage": "node --test --experimental-test-coverage",
+    "test": "node --experimental-test-module-mocks --test",
+    "coverage": "node --experimental-test-module-mocks --test --experimental-test-coverage",
     "demo": "node scripts/demo.js",
     "build": "node scripts/build-ui.js"
   },

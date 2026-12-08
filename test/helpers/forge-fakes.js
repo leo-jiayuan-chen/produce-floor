@@ -1,0 +1,249 @@
+// In-memory stand-ins for @forge/kvs and @forge/api, installed with
+// mock.module (node --experimental-test-module-mocks). Call installForgeFakes()
+// before importing anything from src/forge that talks to Forge.
+
+import { mock } from 'node:test';
+
+const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+
+/** Key-value store with the parts of the KVS API the app uses. */
+function createKvs() {
+  const data = new Map();
+  const calls = [];
+  const kvs = {
+    async get(key) {
+      calls.push({ op: 'get', key });
+      return clone(data.get(key));
+    },
+    async set(key, value, options) {
+      calls.push({ op: 'set', key, options: clone(options) });
+      if (options?.keyPolicy === 'FAIL_IF_EXISTS' && data.has(key)) throw new Error(`${key} already exists`);
+      data.set(key, clone(value));
+    },
+    async delete(key) {
+      calls.push({ op: 'delete', key });
+      data.delete(key);
+    },
+    query() {
+      let prefix = '';
+      let limit = 10;
+      let cursor = 0;
+      const q = {
+        where(field, cond) { prefix = cond.beginsWith; return q; },
+        limit(n) { limit = n; return q; },
+        cursor(c) { cursor = Number(c); return q; },
+        async getMany() {
+          const keys = [...data.keys()].filter((k) => k.startsWith(prefix)).sort();
+          const page = keys.slice(cursor, cursor + limit);
+          const next = cursor + limit < keys.length ? String(cursor + limit) : undefined;
+          return { results: page.map((key) => ({ key, value: clone(data.get(key)) })), nextCursor: next };
+        },
+      };
+      return q;
+    },
+  };
+  return { kvs, data, calls };
+}
+
+/**
+ * A small Jira Cloud: issues with properties, comments and transitions,
+ * priorities, permissions, service projects and desks. `override` can answer
+ * any request first (return { status, body }) to inject failures.
+ */
+function createJira() {
+  const jira = {
+    issues: new Map(),
+    requests: [],
+    priorities: ['Highest', 'High', 'Medium', 'Low', 'Lowest'].map((name, i) => ({ id: String(i + 1), name })),
+    /** Permissions the signed-in user has; the app has all of them. */
+    userPermissions: new Set(['ADD_COMMENTS', 'TRANSITION_ISSUES', 'BROWSE_PROJECTS', 'ADMINISTER_PROJECTS']),
+    /** When set, the user check answers with this HTTP status. */
+    permissionStatus: null,
+    /** When true, asUser() throws, as it does with no user in the call. */
+    noUser: false,
+    /** Priority must be set with overrideScreenSecurity. */
+    priorityOffScreen: false,
+    projects: [],
+    desks: [],
+    projectPageSize: 50,
+    deskPageSize: 100,
+    me: { accountId: 'acc-me' },
+    override: null,
+    onRequest: null,
+  };
+
+  jira.addIssue = (key, { summary = '', description = null, projectId = '10000', status = 'Open', category = 'new', resolution = null, properties = {} } = {}) => {
+    const issue = {
+      id: String(10000 + jira.issues.size + 1),
+      key,
+      fields: {
+        summary,
+        description,
+        created: '2026-12-02T03:10:00.000Z',
+        project: { id: projectId },
+        status: { name: status, statusCategory: { key: category } },
+        resolution: resolution ? { name: resolution } : null,
+        reporter: { accountId: 'acc-customer' },
+      },
+      properties: new Map(Object.entries(properties)),
+      comments: [],
+      transitions: [
+        { id: '11', name: 'Start', to: { name: 'In Progress', statusCategory: { key: 'indeterminate' } } },
+        { id: '31', name: 'Resolve', to: { name: 'Resolved', statusCategory: { key: 'done' } } },
+      ],
+      transitioned: [],
+      priority: null,
+      assignee: null,
+    };
+    jira.issues.set(key, issue);
+    return issue;
+  };
+
+  jira.setStatus = (key, status, category, resolution = null) => {
+    const f = jira.issues.get(key).fields;
+    f.status = { name: status, statusCategory: { key: category } };
+    f.resolution = resolution ? { name: resolution } : null;
+  };
+
+  const ok = (body, status = 200) => ({ status, body });
+  const err = (status, msg = 'error') => ({ status, body: { errorMessages: [msg] } });
+
+  function handle(as, method, url, body) {
+    const p = url.pathname;
+    const q = url.searchParams;
+    let m;
+    if ((m = /^\/rest\/api\/3\/issue\/([^/]+)$/.exec(p))) {
+      const issue = jira.issues.get(m[1]);
+      if (!issue) return err(404);
+      if (method === 'GET') return ok({ id: issue.id, key: issue.key, fields: issue.fields });
+      if (method === 'PUT') {
+        if (jira.priorityOffScreen && q.get('overrideScreenSecurity') !== 'true') return err(400, 'Field priority cannot be set');
+        if (body?.fields?.priority) issue.priority = body.fields.priority.id;
+        return ok(null, 204);
+      }
+    }
+    if ((m = /^\/rest\/api\/3\/issue\/([^/]+)\/properties$/.exec(p))) {
+      const issue = jira.issues.get(m[1]);
+      return ok({ keys: [...issue.properties.keys()].map((key) => ({ key })) });
+    }
+    if ((m = /^\/rest\/api\/3\/issue\/([^/]+)\/properties\/([^/]+)$/.exec(p))) {
+      const issue = jira.issues.get(m[1]);
+      if (method === 'GET') return issue.properties.has(m[2]) ? ok({ key: m[2], value: issue.properties.get(m[2]) }) : err(404);
+      if (method === 'PUT') { issue.properties.set(m[2], body); return ok(null, 204); }
+    }
+    if ((m = /^\/rest\/api\/3\/issue\/([^/]+)\/comment$/.exec(p)) && method === 'POST') {
+      const issue = jira.issues.get(m[1]);
+      const c = { id: `c${issue.comments.length + 1}`, body: body.body, properties: body.properties, by: as };
+      issue.comments.push(c);
+      return ok(c, 201);
+    }
+    if ((m = /^\/rest\/api\/3\/issue\/([^/]+)\/comment\/([^/]+)$/.exec(p))) {
+      const c = jira.issues.get(m[1]).comments.find((x) => x.id === m[2]);
+      return c ? ok(c) : err(404);
+    }
+    if ((m = /^\/rest\/api\/3\/issue\/([^/]+)\/assignee$/.exec(p))) {
+      jira.issues.get(m[1]).assignee = body.accountId;
+      return ok(null, 204);
+    }
+    if ((m = /^\/rest\/api\/3\/issue\/([^/]+)\/transitions$/.exec(p))) {
+      const issue = jira.issues.get(m[1]);
+      if (method === 'GET') return ok({ transitions: issue.transitions });
+      const t = issue.transitions.find((x) => x.id === body.transition.id);
+      issue.transitioned.push(t.to.name);
+      issue.fields.status = { name: t.to.name, statusCategory: t.to.statusCategory };
+      return ok(null, 204);
+    }
+    if (p === '/rest/api/3/priority/search') return ok({ values: jira.priorities, isLast: true });
+    if (p === '/rest/api/3/mypermissions') {
+      const known = (v) => v && v !== 'undefined' && v !== 'null';
+      if (!known(q.get('issueKey')) && !/^\d+$/.test(q.get('projectId') ?? '')) return err(400, 'issueKey or a numeric projectId needed');
+      if (as === 'user' && jira.permissionStatus) return err(jira.permissionStatus);
+      const wanted = (q.get('permissions') ?? '').split(',');
+      const permissions = Object.fromEntries(wanted.map((k) => [k, { key: k, havePermission: as === 'app' || jira.userPermissions.has(k) }]));
+      return ok({ permissions });
+    }
+    if (p === '/rest/api/3/project/search') {
+      const startAt = Number(q.get('startAt') ?? 0);
+      const values = jira.projects.slice(startAt, startAt + jira.projectPageSize);
+      return ok({ values, startAt, isLast: startAt + values.length >= jira.projects.length });
+    }
+    if (p === '/rest/servicedeskapi/servicedesk') {
+      const start = Number(q.get('start') ?? 0);
+      const values = jira.desks.slice(start, start + jira.deskPageSize);
+      return ok({ values, start, isLastPage: start + values.length >= jira.desks.length });
+    }
+    if ((m = /^\/rest\/api\/3\/project\/([^/]+)$/.exec(p))) {
+      const proj = jira.projects.find((x) => x.id === m[1] || x.key === m[1]);
+      return proj ? ok(proj) : err(404);
+    }
+    if (p === '/rest/api/3/myself') return ok(jira.me);
+    return err(404, `no fake for ${method} ${p}`);
+  }
+
+  const client = (as) => ({
+    async requestJira(path, opts = {}) {
+      const method = opts.method ?? 'GET';
+      const url = new URL(String(path), 'https://jira.test');
+      const body = opts.body === undefined ? undefined : JSON.parse(opts.body);
+      jira.requests.push({ as, method, path: url.pathname, query: Object.fromEntries(url.searchParams), body });
+      if (jira.onRequest) await jira.onRequest({ as, method, url, body });
+      const res = jira.override?.({ as, method, url, body }) ?? handle(as, method, url, body);
+      const text = res.body === null || res.body === undefined ? '' : JSON.stringify(res.body);
+      return { status: res.status, ok: res.status >= 200 && res.status < 300, text: async () => text };
+    },
+  });
+
+  const api = {
+    asApp: () => client('app'),
+    asUser: () => {
+      if (jira.noUser) throw new Error('No user in this call');
+      return client('user');
+    },
+  };
+  const route = (strings, ...values) => strings.reduce((out, s, i) => out + s + (i < values.length ? encodeURIComponent(String(values[i])) : ''), '');
+  return { jira, api, route };
+}
+
+/**
+ * Installs the fakes and returns handles to them. `reset()` empties both
+ * between tests (the modules under test keep their references).
+ */
+export function installForgeFakes() {
+  if (typeof mock.module !== 'function') {
+    throw new Error('Module mocks are off: run the tests with npm test (node --experimental-test-module-mocks --test)');
+  }
+  const store = createKvs();
+  const { jira, api, route } = createJira();
+  const freshJira = createJira().jira;
+  mock.module('@forge/kvs', {
+    namedExports: {
+      kvs: store.kvs,
+      WhereConditions: { beginsWith: (prefix) => ({ beginsWith: prefix }) },
+    },
+  });
+  mock.module('@forge/api', { defaultExport: api, namedExports: { route } });
+  return {
+    kvs: store,
+    jira,
+    reset() {
+      store.data.clear();
+      store.calls.length = 0;
+      for (const [k, v] of Object.entries(freshJira)) if (typeof v !== 'function') jira[k] = k === 'issues' ? new Map() : clone(v) ?? v;
+      jira.userPermissions = new Set(freshJira.userPermissions);
+      jira.requests = [];
+      jira.override = null;
+      jira.onRequest = null;
+    },
+    /** Keys of the locks taken so far, in order. */
+    locks() {
+      return store.calls.filter((c) => c.op === 'set' && c.options?.keyPolicy === 'FAIL_IF_EXISTS').map((c) => c.key);
+    },
+  };
+}
+
+/** Make every setTimeout fire within a millisecond (the trigger waits 1.5 s for the panel). */
+export function fastTimers() {
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => real(fn, Math.min(ms ?? 0, 1), ...args);
+  return () => { globalThis.setTimeout = real; };
+}

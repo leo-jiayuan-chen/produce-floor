@@ -142,3 +142,36 @@ test('the acting staff member comes from the account map, else the lead on shift
   const lead = actingStaffId(s, { accountId: 'nobody', now: NOW });
   assert.equal(s.staff.find((m) => m.id === lead).role, 'lead');
 });
+
+// Round 2 mutation tests (test/MUTATIONS.md, rows 64-214).
+
+test('with team members listed first on shift, the lead is still the one recorded', () => {
+  const s = state();
+  // Fri 4 Dec 14:30 in Sydney: S03 and S06 (team) and S07 (lead) are on.
+  assert.equal(actingStaffId(s, { accountId: 'nobody', now: '2026-12-04T03:30:00.000Z' }), 'S07');
+});
+
+test('a ref typed with spaces still finds the report; a done report offers no decisions', () => {
+  const s = state();
+  s.reports.push({ ...s.samples[0], id: 'PD-7', issueKey: 'PD-7' });
+  assert.equal(findReport(s, '  pd-7 ').id, 'PD-7');
+  const done = s.reports.find((r) => r.status === 'done');
+  assert.deepEqual(reportDecisions(s, done), []);
+});
+
+test('a gap with nothing left suggests waiting for the delivery first', () => {
+  const s = state();
+  const gap = s.samples.find((r) => r.type === 'gap');
+  const empty = { ...gap, recommendation: { action: 'out_until_delivery' } };
+  assert.deepEqual(reportDecisions(s, empty).map((d) => d.key), ['out_until_delivery', 'restock']);
+  assert.deepEqual(reportDecisions(s, gap).map((d) => d.key), ['restock', 'out_until_delivery']);
+});
+
+test('the decision is kept on the report, and a write-off from a Jira request carries its key', () => {
+  const s = state();
+  const straw = s.samples.find((r) => r.productId === 'strawberry');
+  s.reports = s.reports.map((r) => (r.id === straw.id ? { ...r, issueKey: 'PF-3' } : r));
+  const out = decideReport(s, { ref: 'pf-3', by: 'S01', at: NOW, ledgerId: 'L-T5' });
+  assert.equal(out.report.decision, 'dump');
+  assert.equal(out.ledgerEntry.issueKey, 'PF-3');
+});

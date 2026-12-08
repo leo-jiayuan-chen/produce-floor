@@ -124,3 +124,63 @@ test('a submitted panel value reads the same as a plain one', () => {
   assert.deepEqual(missing, []);
   assert.deepEqual(report, { type: 'hazard', zoneId: 'z-leafy', kind: 'spill' });
 });
+
+// Round 2 mutation tests (test/MUTATIONS.md, rows 64-214).
+
+test('a facings count stored as text is read as a number', () => {
+  const { report, missing } = reportFromPanel({ pd: 1, type: 'gap', productId: 'avocado', facingsEmpty: '3' }, ctx);
+  assert.deepEqual(missing, []);
+  assert.equal(report.facingsEmpty, 3);
+});
+
+test('a hazard sits where the reporter says, not where a product it mentions is sold', () => {
+  const { report, missing } = reportFromText('Broken crate at the leafy multideck, potatoes all over the floor', ctx);
+  assert.deepEqual(missing, []);
+  assert.equal(report.type, 'hazard');
+  assert.equal(report.kind, 'broken_crate');
+  assert.equal(report.zoneId, 'z-leafy');
+  assert.equal(report.productId, undefined);
+});
+
+test('damaged stock is filed under the product\'s own zone, wherever it was found', () => {
+  const { report, missing } = reportFromText('Lemons gone mouldy, 2 of them, left on the markdown shelf', ctx);
+  assert.deepEqual(missing, []);
+  assert.equal(report.productId, 'lemon');
+  assert.equal(report.zoneId, 'z-citrus');
+});
+
+test('hazard kinds: spilt is a spill, broken glass is just a hazard', () => {
+  assert.equal(reportFromText('Spilt grapes near the bananas', ctx).report.kind, 'spill');
+  assert.equal(reportFromText('Smashed watermelon on the floor, slippery', ctx).report.kind, 'spill');
+  assert.equal(reportFromText('Broken glass by the potatoes', ctx).report.kind, 'other');
+});
+
+test('the plain questions hold at the edges: no quantity, and 1 to 50 facings', () => {
+  assert.deepEqual(missingFields({ type: 'damaged', zoneId: 'z-apples', productId: 'gala', grade: 'B', qty: 0 }, ctx), ['how much (quantity)']);
+  const gap = (facingsEmpty) => missingFields({ type: 'gap', zoneId: 'z-apples', productId: 'gala', facingsEmpty }, ctx);
+  assert.deepEqual(gap(50), []);
+  assert.deepEqual(gap(51), ['how many facings are empty (a whole number up to 50)']);
+  assert.deepEqual(gap(0), ['how many facings are empty (a whole number up to 50)']);
+});
+
+test('with a half-filled panel the panel wins field by field, and a different type drops the text\'s own details', () => {
+  const picked = reportFromRequest({ panel: { type: 'damaged', productId: 'gala' }, text: '3 kg cripps pink apples bruised' }, ctx);
+  assert.equal(picked.source, 'panel+text');
+  assert.deepEqual(picked.missing, []);
+  assert.equal(picked.report.productId, 'gala');
+  assert.equal(picked.report.qty, 3);
+  assert.equal(picked.report.grade, 'B');
+
+  const clash = reportFromRequest({ panel: { type: 'gap', zoneId: 'z-berries' }, text: 'Strawberries 6 punnets mouldy grade c' }, ctx);
+  assert.equal(clash.source, 'panel+text');
+  assert.equal(clash.report.type, 'gap');
+  assert.equal(clash.report.productId, 'strawberry');
+  assert.equal(clash.report.qty, undefined);
+  assert.equal(clash.report.grade, undefined);
+  assert.deepEqual(clash.missing, []);
+});
+
+test('a generic word like "apples" does not pick one product out of several', () => {
+  assert.equal(findProduct('apples bruised', ctx.products), undefined);
+  assert.deepEqual(reportFromText('apples bruised, 2 kg', ctx).missing, ['which product']);
+});

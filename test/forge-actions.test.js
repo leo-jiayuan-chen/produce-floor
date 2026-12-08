@@ -1,0 +1,91 @@
+// Rovo actions against the live store, as the agent calls them.
+// Run with --experimental-test-module-mocks (the npm test script sets it).
+
+import { test, mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { installForgeFakes } from './helpers/forge-fakes.js';
+
+const fakes = installForgeFakes();
+const NOW = '2026-12-02T03:15:00.000Z'; // Wed 14:15 in Sydney
+mock.timers.enable({ apis: ['Date'], now: Date.parse(NOW) });
+
+const actions = await import('../src/forge/actions.js');
+const storage = await import('../src/forge/storage.js');
+
+const T = { timeout: 30000 };
+/** Newest open report matching `pred` (the demo's fresh samples). */
+const latest = (state, pred) => state.reports.filter((r) => r.status === 'open' && pred(r)).at(-1);
+
+test('the shrink period takes the words people use', T, async () => {
+  fakes.reset();
+  assert.equal((await actions.shrinkAction({})).period, 'this week so far');
+  assert.equal((await actions.shrinkAction({ period: 'today' })).period, 'today');
+  assert.equal((await actions.shrinkAction({ period: 'Last week' })).period, 'last week');
+  assert.equal((await actions.shrinkAction({ period: 'previous-week' })).period, 'last week');
+  assert.equal((await actions.shrinkAction({ inputs: { period: 'today' } })).period, 'today');
+  assert.match((await actions.shrinkAction({ period: 'fortnight' })).error, /Period must be today, this_week or last_week/);
+});
+
+test('a decision in everyday words is recorded for the right item, by the linked person', T, async () => {
+  fakes.reset();
+  await storage.setConfig({ staffAccounts: { S05: 'acc-5' } });
+  const banana = latest(await storage.loadState(), (r) => r.productId === 'banana');
+  const out = await actions.recordDecisionAction({ ref: ` ${banana.id.toLowerCase()} `, decision: ' 50% OFF ' }, { principal: { accountId: 'acc-5' } });
+  assert.equal(out.recorded, true, out.error);
+  assert.equal(out.item, banana.id);
+  assert.equal(out.decision, '50% off');
+  assert.equal(out.by, 'Aisha Rahman');
+  assert.ok(out.recovered.cents > 0);
+  assert.equal(out.jira, null);
+});
+
+test('out of stock parks a gap and says until when; a hazard closes with no money lines; binned is a dump', T, async () => {
+  fakes.reset();
+  const state = await storage.loadState();
+  const parked = await actions.recordDecisionAction({ ref: latest(state, (r) => r.type === 'gap').id, decision: 'out of stock' });
+  assert.equal(parked.status, 'waiting', parked.error);
+  assert.ok(parked.waitingUntil);
+  const safe = await actions.recordDecisionAction({ ref: latest(state, (r) => r.type === 'hazard').id, decision: 'mopped' });
+  assert.equal(safe.recorded, true, safe.error);
+  assert.equal(safe.status, 'done');
+  assert.equal('recovered' in safe, false);
+  const dumped = await actions.recordDecisionAction({ ref: latest(state, (r) => r.productId === 'strawberry').id, decision: 'binned' });
+  assert.equal(dumped.decision, 'Dump', dumped.error);
+});
+
+test('a batch from the markdown list is acted on through the same action', T, async () => {
+  fakes.reset();
+  const row = (await actions.markdownAction({})).items[0];
+  const out = await actions.recordDecisionAction({ ref: row.batchId });
+  assert.equal(out.recorded, true, out.error);
+  assert.ok(out.item.endsWith(`(${row.batchId})`));
+});
+
+test('a batch id typed in another case is still found', { ...T, todo: 'bug: actions.js sends any "b-" ref to the batch path, but decideBatch (ops.js:131) matches the id exactly' }, async () => {
+  fakes.reset();
+  const row = (await actions.markdownAction({})).items[0];
+  const out = await actions.recordDecisionAction({ ref: row.batchId.toLowerCase() });
+  assert.equal(out.recorded, true, out.error);
+});
+
+test('problems come back as an error the agent can read out', T, async () => {
+  fakes.reset();
+  assert.match((await actions.recordDecisionAction({ ref: 'R-9999' })).error, /No report R-9999/);
+  assert.match((await actions.recordDecisionAction({})).error, /Which item/);
+  assert.match((await actions.recordDecisionAction({ ref: '   ' })).error, /Which item/);
+});
+
+test('the reply says whether Jira was updated', T, async () => {
+  fakes.reset();
+  const hazard = latest(await storage.loadState(), (r) => r.type === 'hazard');
+  for (const key of ['PF-1', 'PF-2']) {
+    await storage.saveReport({ ...hazard, id: key, issueKey: key });
+    fakes.jira.addIssue(key);
+  }
+  fakes.jira.override = ({ method, url }) => (method === 'POST' && url.pathname.endsWith('/PF-1/comment') ? { status: 500, body: 'down' } : undefined);
+  const failed = await actions.recordDecisionAction({ ref: 'PF-1', decision: 'done' });
+  assert.equal(failed.recorded, true, failed.error);
+  assert.match(failed.jira, /^not updated: /);
+  const ok = await actions.recordDecisionAction({ ref: 'PF-2', decision: 'done' });
+  assert.equal(ok.jira, 'comment added, moved to Resolved');
+});

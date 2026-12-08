@@ -16,7 +16,7 @@
 
 ## 技术约定
 - Node 24，ESM，纯 JavaScript + JSDoc 类型（不用 TypeScript，免得 Forge 打包和 Node 原生测试打架）。
-- 测试用 Node 自带的 `node:test` + `node:assert/strict`，零依赖；覆盖率 `node --test --experimental-test-coverage`。
+- 测试用 Node 自带的 `node:test` + `node:assert/strict`，零依赖；跑 `npm test`，覆盖率 `npm run coverage`。两个脚本都带 `--experimental-test-module-mocks`：forge 层碰 KVS 和 Jira 的测试用 `mock.module` 换成内存假件（`test/helpers/forge-fakes.js`）。
 - **钱一律用整数分（cents）**，只在展示时格式化。
 - 时间：函数都收 `now`（Date 或 ISO 字符串）参数，不在内部调 `Date.now()`。门店时区放在 store 配置里（默认 `Australia/Sydney`），用 `Intl.DateTimeFormat` 取本地小时和星期。
 - 种子数据用固定种子的 PRNG（如 mulberry32），同一个种子每次生成完全一样。
