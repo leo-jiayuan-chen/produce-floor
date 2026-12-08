@@ -7,7 +7,7 @@ import { createServiceProject, getProject, listServiceDesks, myPermissions, myse
 import { panelShows } from './panel.js';
 import { floorRequestType } from './requesttype.js';
 import { getConfig, getRev, loadCatalog, loadDemoStore, loadState, reloadStaleDemo, setConfig } from './storage.js';
-import { floorView } from './views.js';
+import { doneView, floorView } from './views.js';
 
 // @forge/resolver is CommonJS. Under "type": "module" its default import is
 // the whole exports object, so take the class from exports.default.
@@ -64,13 +64,14 @@ floor.define('floorRev', safe('floorRev', async () => ({ rev: await getRev() }))
 floor.define('decide', safe('decide', async ({ ref, decision }, ctx) => {
   if (!ref) return { error: 'No item given' };
   const out = await applyReportDecision({ ref, decision, accountId: ctx.accountId, via: 'on the floor map' });
-  return { ...(await floorFor(ctx.accountId)), done: { ref, label: out.label, jira: out.sync?.error ?? null } };
+  const done = { ...doneView(out.state, out), ref, jira: out.sync?.error ?? null, closedInJira: Boolean(out.sync?.closedAs) };
+  return { ...(await floorFor(ctx.accountId)), done };
 }));
 
 floor.define('decideBatch', safe('decideBatch', async ({ batchId, decision }, ctx) => {
   if (!batchId) return { error: 'No batch given' };
   const out = await applyBatchDecision({ batchId, decision, accountId: ctx.accountId });
-  return { ...(await floorFor(ctx.accountId)), done: { ref: batchId, label: out.label } };
+  return { ...(await floorFor(ctx.accountId)), done: { ...doneView(out.state, out), ref: batchId } };
 }));
 
 floor.define('loadDemo', safe('loadDemo', async (_p, ctx) => {

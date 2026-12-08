@@ -29,6 +29,7 @@
   <symbol id="i-list" viewBox="0 0 16 16"><rect x="1.8" y="1.8" width="12.4" height="12.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4.8 5.6h6.4M4.8 8h6.4M4.8 10.4h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
   <symbol id="i-chat" viewBox="0 0 16 16"><path d="M2.2 3.6c0-.9.7-1.6 1.6-1.6h8.4c.9 0 1.6.7 1.6 1.6v6c0 .9-.7 1.6-1.6 1.6H7l-3.4 2.8v-2.8h.2c-.9 0-1.6-.7-1.6-1.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
 </svg>
+<div class="sr-only" id="announce" role="status" aria-live="polite"></div>
 <div class="app is-loading" id="app">
   <header class="top">
     <div>
@@ -59,6 +60,7 @@
 
   <section class="md-card" aria-label="Markdown today">
     <header><h2 id="mdTitle"><svg class="ic" aria-hidden="true"><use href="#i-percent"/></svg>Markdown today</h2><div class="md-sum" id="mdSum"></div></header>
+    <div id="mdNote"></div>
     <div id="mdList"></div>
   </section>
 

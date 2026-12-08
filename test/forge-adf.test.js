@@ -70,7 +70,7 @@ test('the triage note: two hours reads as 2 h, a hazard has no money line, a pos
   const ctx = { store: data.store, staff: data.staff, suggestion: 'Dump', assignedInJira: false };
   const straw = samples.find((r) => r.productId === 'strawberry');
   assert.match(flat(triageComment({ ...straw, slaMinutes: 120 }, ctx)), /\(2 h\)/);
-  assert.match(flat(triageComment({ ...straw, duplicateOf: 'PF-3' }, ctx)), /Possible duplicate of PF-3/);
+  assert.match(flat(triageComment({ ...straw, duplicateOf: 'PF-3' }, ctx)), /Possible duplicate of PF-3: the money at risk is counted there, not again here/);
   assert.doesNotMatch(flat(triageComment(straw, ctx)), /Possible duplicate/);
   const hazard = samples.find((r) => r.type === 'hazard');
   assert.equal(hazard.atRiskCents, 0);

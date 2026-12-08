@@ -222,3 +222,28 @@ test('linking moves an account to one team member; an unknown member is refused'
   assert.equal(config.projectId, '10000');
   assert.equal(out.me.staffId, 'S02');
 });
+
+test('a decision on the floor says what was done, to what, and the money', T, async () => {
+  fakes.reset();
+  const first = await call(floorHandler, 'getFloor');
+  const damaged = first.floor.items.find((i) => i.type === 'damaged' && !i.heldBack && i.status === 'open');
+  const out = await call(floorHandler, 'decide', { ref: damaged.key, decision: 'dump' });
+  assert.equal(out.error, undefined);
+  assert.equal(out.done.ref, damaged.key);
+  assert.equal(out.done.decision, 'dump');
+  assert.equal(out.done.what, `${damaged.qty.replace(/ each$/, '')} ${damaged.productName}`);
+  assert.equal(out.done.recoveredCents, 0);
+  assert.equal(out.done.shrinkCents, damaged.cents);
+  assert.equal(out.done.closedInJira, false);
+  const hazard = out.floor.items.find((i) => i.type === 'hazard' && i.status === 'open');
+  const safe = await call(floorHandler, 'decide', { ref: hazard.key });
+  assert.equal(safe.done.what, 'Wet floor');
+  assert.equal(safe.done.shrinkCents, null);
+  const batch = safe.floor.markdown.find((m) => m.decisions[0].key === 'markdown30') ?? safe.floor.markdown[0];
+  const md = await call(floorHandler, 'decideBatch', { batchId: batch.batchId, decision: batch.decisions[0].key });
+  assert.equal(md.error, undefined);
+  assert.equal(md.done.ref, batch.batchId);
+  assert.equal(md.done.decision, batch.decisions[0].key);
+  assert.match(md.done.what, new RegExp(`${batch.productName}$`));
+  assert.ok(md.done.recoveredCents + md.done.shrinkCents > 0);
+});

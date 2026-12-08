@@ -73,6 +73,8 @@ export const PRIORITIES = Object.freeze(['P1', 'P2', 'P3', 'P4']);
 const GRADE_TEXT = { A: 'Grade A (cosmetic)', B: 'Grade B (soft/near date)', C: 'Grade C (mould/leaking)' };
 const HAZARD_TEXT = { spill: 'spill', wet_floor: 'wet floor', broken_crate: 'broken crate', other: 'other hazard' };
 const ISSUE_TEXT = { missing: 'missing label', wrong_price: 'wrong price', wrong_product: 'label for the wrong product' };
+/** "same damage report in Berries", "same gap in Citrus". */
+const SAME_TEXT = { damaged: 'damage report', gap: 'gap', price: 'price tag report', hazard: 'hazard' };
 
 /** @param {string} a @param {string} b */
 const byString = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -427,8 +429,10 @@ export function triage(report, ctx) {
     reasons.push(
       dup.duplicateWaiting
         ? `Possible duplicate of ${dup.duplicateOf} (already out of stock until delivery); suggest merging, not merged automatically`
-        : `Possible duplicate of ${dup.duplicateOf} (same ${report.type} in ${zone}, ${dup.duplicateAgeMinutes} min ago); suggest merging, not merged automatically`,
+        : `Possible duplicate of ${dup.duplicateOf} (same ${SAME_TEXT[report.type] ?? report.type} in ${zone}, ${dup.duplicateAgeMinutes} min ago); suggest merging, not merged automatically`,
     );
+    // The original already counts this stock: do not read as if it were booked again.
+    if (report.type === 'damaged') tail = [`If it is the same stock, ${dup.duplicateOf} covers it: close this one and nothing is booked twice`];
   }
   if (dup.related.length > 0) {
     reasons.push(`Related open items for this product in ${zone}: ${dup.related.map((r) => `${r.id} (${r.type})`).join(', ')}`);

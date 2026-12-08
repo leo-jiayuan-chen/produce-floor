@@ -1,7 +1,7 @@
 // Floor map page. Draws the isometric produce floor from the getFloor
 // resolver and sends decisions back; every change returns the fresh floor.
 
-import { invoke, router, rovo } from '@forge/bridge';
+import { invoke, router, rovo, view } from '@forge/bridge';
 import { AGENT_KEY, APP_NAME } from '../../shared/brand.js';
 
 const $ = (s) => document.querySelector(s);
@@ -44,7 +44,69 @@ let ME = { staffId: null };
 // check can skip reloading the whole floor when nothing changed.
 const SEEN = { rev: null, at: 0 };
 const seen = (res) => { SEEN.rev = res.rev ?? null; SEEN.at = Date.now(); };
-const UI = { view: 'status', selected: null, busy: false, rovo: false, setupOpen: false, projects: null, resetArmed: false, error: null };
+const UI = {
+  view: 'status', selected: null, busy: false, rovo: false, setupOpen: false, projects: null, resetArmed: false, error: null,
+  flash: null,       // { where, text }: the short message after an action
+  setupBusy: null,   // what set-up is doing right now
+  setupDraft: null,  // what was typed in the set-up form
+  setupDone: null,   // what set-up found, shown until dismissed
+  siteUrl: null,
+};
+
+/* ---------- messages after an action ---------- */
+const DONE_VERB = {
+  markdown30: 'Marked down 30%', markdown50: 'Marked down 50%', value_bag: 'Value bagged', juicing: 'Bagged for juicing',
+  dump: 'Dumped', restock: 'Restocked', out_until_delivery: 'Out until delivery', duplicate: 'Closed as a duplicate',
+};
+const DONE_LABEL = { 'Reprint tag': 'Tag reprinted', 'Make safe': 'Made safe' };
+/** "Marked down 30%: 8 bunches Basil. $6.20 recovered, $14.48 shrink." */
+function doneText(d, batch) {
+  const verb = DONE_VERB[d.decision] ?? DONE_LABEL[d.label] ?? `${d.label} done`;
+  let s = `${verb}: ${d.what ?? d.ref}${batch ? '' : ` (${d.ref})`}.`;
+  if (d.recoveredCents > 0) s += ` ${money(d.recoveredCents)} recovered, ${money(d.shrinkCents ?? 0)} shrink.`;
+  else if (d.shrinkCents > 0) s += ` ${money(d.shrinkCents)} shrink at cost.`;
+  else if (d.decision === 'duplicate') s += ' Nothing booked twice.';
+  if (d.closedInJira) s += ' Closed in Jira.';
+  return s;
+}
+// Screen readers hear every message from one polite live region.
+function announce(text) {
+  const el = $('#announce');
+  if (!el) return;
+  el.textContent = '';
+  setTimeout(() => { el.textContent = text; }, 60);
+}
+function setFlash(where, text) {
+  const f = { where, text };
+  UI.flash = f;
+  announce(text);
+  setTimeout(() => {
+    if (UI.flash !== f) return;
+    UI.flash = null;
+    document.querySelectorAll('.flash').forEach((el) => { el.classList.add('is-out'); setTimeout(() => el.remove(), 200); });
+  }, 5000);
+}
+const flashBar = (where) => (UI.flash?.where === where
+  ? `<div class="flash" aria-hidden="true">${icon('i-ok')}<span>${esc(UI.flash.text)}</span></div>` : '');
+
+/* ---------- what set-up found, kept until dismissed ---------- */
+const NOTE_KEY = 'produce-floor:setup-note';
+function loadSetupNote() {
+  try { return JSON.parse(localStorage.getItem(NOTE_KEY) ?? 'null'); } catch { return null; }
+}
+function saveSetupNote(v) {
+  UI.setupDone = v;
+  try { if (v) localStorage.setItem(NOTE_KEY, JSON.stringify(v)); else localStorage.removeItem(NOTE_KEY); } catch { /* storage blocked */ }
+}
+UI.setupDone = loadSetupNote();
+const sitePath = (path) => (UI.siteUrl ? UI.siteUrl.replace(/\/$/, '') : '') + path;
+const portalPath = (p) => (p?.portalId ? `/servicedesk/customer/portal/${p.portalId}` : null);
+const requestTypesPath = (p) => `/jira/servicedesk/projects/${encodeURIComponent(p.key)}/settings/request-types`;
+function setupSummary(p, s) {
+  const rt = s.requestType;
+  const head = `${p.name} (${p.key}) is ${s.created ? 'set up' : 'connected'}.`;
+  return [head, rt?.id ? `Floor reports go to the request type "${rt.name}".` : '', rt?.note ? `Next step: ${rt.note}` : ''].filter(Boolean).join(' ');
+}
 
 function adapt(f) {
   const staff = Object.fromEntries(Object.entries(f.staff).map(([id, s], k) => [id, { ...s, color: AVATAR[k % AVATAR.length] }]));
@@ -164,17 +226,20 @@ function restoreFocus(where) {
   target.setAttribute('tabindex', '-1');
   target.focus({ preventScroll: true });
 }
-async function act(btn, name, payload) {
+async function act(btn, name, payload, { say, where: at } = {}) {
   if (UI.busy) return undefined;
   UI.busy = true;
   version += 1;
-  const where = btn?.closest('#panel') ? 'panel' : btn?.closest('#mdList') ? 'markdown' : null;
+  const where = at ?? (btn?.closest('#panel') ? 'panel' : btn?.closest('#mdList') ? 'markdown' : null);
   document.body.classList.add('is-busy');
   btn?.classList.add('is-busy');
   if (btn) btn.disabled = true;
   const res = await call(name, payload);
   UI.busy = false;
   document.body.classList.remove('is-busy');
+  // Set before the page redraws, so the message is drawn with it.
+  const text = !res.error && say ? say(res) : null;
+  if (text) setFlash(where ?? 'setup', text);
   if (take(res)) restoreFocus(where);
   else {
     if (btn) { btn.disabled = false; btn.classList.remove('is-busy'); }
@@ -227,20 +292,38 @@ function renderError() {
 }
 
 /* ---------- project setup ---------- */
+function setupNote(p) {
+  const s = UI.setupDone;
+  if (!s || !p || s.key !== p.key) return '';
+  const rt = s.requestType;
+  const portal = portalPath(p);
+  return `<div class="pj-done">
+      <div class="pj-done-t">
+        <p>${icon('i-ok')}<span><b>${esc(p.name)} (${esc(p.key)}) is ${s.created ? 'set up' : 'connected'}.</b>${rt?.id ? ` Floor reports go to the request type <b>${esc(rt.name)}</b>.` : ''}</span></p>
+        ${portal ? `<p class="pj-link"><span>Customer portal:</span><button type="button" class="lnk" data-act="open" data-url="${esc(portal)}">${esc(sitePath(portal))}</button></p>` : ''}
+        ${rt?.note ? `<p class="pj-next"><b>Next step:</b> <span>${esc(rt.note)}</span> <button type="button" class="lnk" data-act="open" data-url="${esc(requestTypesPath(p))}">Open request types</button></p>` : ''}
+      </div>
+      <button type="button" class="btn btn-sm" data-act="dismissSetup">Dismiss</button>
+    </div>`;
+}
+
 function renderSetup() {
   const p = D.project;
+  const busy = UI.setupBusy;
+  const off = busy ? ' disabled' : '';
+  const draft = UI.setupDraft ?? {};
   const staffOptions = ['<option value="">Not on the roster</option>']
     .concat(Object.entries(D.staff).map(([id, s]) => `<option value="${esc(id)}"${ME.staffId === id ? ' selected' : ''}>${esc(s.name)}</option>`)).join('');
   const reset = UI.resetArmed
-    ? `<button type="button" class="btn btn-danger" data-act="loadDemo">Reset demo data</button><button type="button" class="btn" data-act="disarm">Cancel</button>`
-    : `<button type="button" class="btn" data-act="armReset">Load demo store</button>`;
+    ? `<span class="pj-confirm">Rebuild the demo data up to now? Requests from Jira are kept.</span><button type="button" class="btn btn-danger" data-act="loadDemo">Load demo store</button><button type="button" class="btn" data-act="disarm">Cancel</button>`
+    : `<button type="button" class="btn" data-act="armReset"${off}>Load demo store</button>`;
   const bar = p ? `
     <div class="pj">
       <div class="pj-name">${icon('i-list')}<span>Floor reports</span><b>${esc(p.name)}</b><span class="pj-key">${esc(p.key)}</span></div>
       <div class="pj-acts">
         <button type="button" class="btn btn-primary" data-act="queue">Open queue</button>
         <label class="pj-me"><span>I'm on the roster as</span><select data-act="linkMe">${staffOptions}</select></label>
-        <button type="button" class="btn" data-act="toggleSetup">${UI.setupOpen ? 'Close' : 'Change project'}</button>
+        <button type="button" class="btn" data-act="toggleSetup"${off}>${UI.setupOpen ? 'Close' : 'Change project'}</button>
         ${reset}
       </div>
     </div>` : `
@@ -248,23 +331,24 @@ function renderSetup() {
       <div class="pj-name">${icon('i-list')}<b>Connect a service project for floor reports</b></div>
       <div class="pj-acts">${reset}</div>
     </div>`;
-  const form = !p || UI.setupOpen ? `
+  const form = !p || UI.setupOpen || busy ? `
     <div class="su">
+      ${busy ? `<div class="su-busy"><span class="spin" aria-hidden="true"></span><span>${esc(busy)}</span></div>` : ''}
       <form class="su-row" data-form="create">
         <span class="su-l">New project</span>
-        <input name="name" value="Produce Floor" aria-label="Project name" maxlength="80" required>
-        <input name="key" value="PF" aria-label="Project key" maxlength="10" pattern="[A-Za-z][A-Za-z0-9]{1,9}" required class="su-key">
-        <button type="submit" class="btn btn-primary">Set up project</button>
+        <input name="name" value="${esc(draft.name ?? 'Produce Floor')}" aria-label="Project name" maxlength="80" required${off}>
+        <input name="key" value="${esc(draft.key ?? 'PF')}" aria-label="Project key" maxlength="10" pattern="[A-Za-z][A-Za-z0-9]{1,9}" required class="su-key"${off}>
+        <button type="submit" class="btn btn-primary"${off}>Set up project</button>
       </form>
       <form class="su-row" data-form="use">
         <span class="su-l">Or use</span>
-        <select name="id" aria-label="Existing service project">${UI.projects == null ? '<option value="">Loading projects</option>'
+        <select name="id" aria-label="Existing service project"${off}>${UI.projects == null ? '<option value="">Loading projects</option>'
           : UI.projects.length ? UI.projects.map((x) => `<option value="${esc(x.id)}"${p && p.id === x.id ? ' selected' : ''}>${esc(x.name)} (${esc(x.key)})</option>`).join('')
             : '<option value="">No service projects yet</option>'}</select>
-        <button type="submit" class="btn"${UI.projects?.length ? '' : ' disabled'}>Use project</button>
+        <button type="submit" class="btn"${UI.projects?.length && !busy ? '' : ' disabled'}>Use project</button>
       </form>
     </div>` : '';
-  $('#setup').innerHTML = `<section class="setup">${bar}${form}</section>`;
+  $('#setup').innerHTML = `<section class="setup">${bar}${setupNote(p)}${form}${flashBar('setup')}</section>`;
   if (form && UI.projects === null) {
     UI.projects = undefined;
     call('listProjects').then((res) => {
@@ -273,6 +357,25 @@ function renderSetup() {
       renderSetup();
     });
   }
+}
+
+/** Set up or connect a project; it can take about 20 seconds, so say so. */
+async function setUpProject(kind, payload) {
+  if (UI.busy) return;
+  if (kind === 'create') UI.setupDraft = { name: payload.name, key: payload.key };
+  UI.setupBusy = kind === 'create' ? 'Creating the service project... This takes about 20 seconds.' : 'Connecting the project...';
+  announce(UI.setupBusy);
+  renderSetup();
+  const res = await act(null, kind === 'create' ? 'createProject' : 'useProject', payload);
+  UI.setupBusy = null;
+  if (res && !res.error && D.project) {
+    UI.setupOpen = false;
+    UI.setupDraft = null;
+    if (kind === 'create') UI.projects = null;
+    saveSetupNote({ key: D.project.key, created: kind === 'create', requestType: res.requestType ?? null });
+    announce(setupSummary(D.project, UI.setupDone));
+  }
+  renderSetup();
 }
 
 /* ---------- zone panel ---------- */
@@ -333,6 +436,7 @@ function renderPanel(id) {
       <div><span>Open</span><b>${z.open}</b></div>
       <div class="${z.overdue ? 'is-over' : ''}"><span>Overdue</span><b>${z.overdue ? icon('i-clock') : ''}${z.overdue}</b></div>
     </div>
+    ${flashBar('panel')}
     ${items.length ? `<ol class="pn-items">${items.map(itemRow).join('')}</ol>` : `<div class="pn-empty">${icon('i-ok')}No open items</div>`}
     ${batches.length ? `<div class="pn-sec">${icon('i-hourglass')}Markdown here</div><ul class="pn-batches">${batches.map(batchRow).join('')}</ul>` : ''}
     ${queue || ask ? `<div class="pn-actions">${queue}${ask}</div>` : ''}`;
@@ -341,6 +445,7 @@ function renderPanel(id) {
 /* ---------- markdown, shrink, handover ---------- */
 function renderMarkdown() {
   const rows = D.markdown;
+  $('#mdNote').innerHTML = flashBar('markdown');
   $('#mdSum').innerHTML = `<span><b>${rows.length}</b> ${rows.length === 1 ? 'batch' : 'batches'}</span><span><b>${money(sum(rows, (r) => r.cents))}</b> at risk</span><span>Recovers <b>${money(sum(rows, (r) => r.recoveredCents))}</b></span>`;
   if (!rows.length) { $('#mdList').innerHTML = `<div class="pn-empty">${icon('i-ok')}Nothing to mark down</div>`; return; }
   $('#mdList').innerHTML = '<div class="md-row md-head"><span>Product</span><span>Batch</span><span>Action</span><span>Reason</span><span class="r">At risk</span></div>' +
@@ -869,17 +974,22 @@ document.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-act]');
   if (btn && btn.tagName !== 'SELECT') {
     const a = btn.dataset.act;
-    if (a === 'decide') return act(btn, 'decide', { ref: btn.dataset.ref, decision: btn.dataset.decision });
-    if (a === 'batch') return act(btn, 'decideBatch', { batchId: btn.dataset.batch, decision: btn.dataset.decision });
+    if (a === 'decide') return act(btn, 'decide', { ref: btn.dataset.ref, decision: btn.dataset.decision }, { say: (r) => (r.done ? doneText(r.done, false) : null) });
+    if (a === 'batch') return act(btn, 'decideBatch', { batchId: btn.dataset.batch, decision: btn.dataset.decision }, { say: (r) => (r.done ? doneText(r.done, true) : null) });
     if (a === 'view') return setView(btn.dataset.view);
     if (a === 'dismiss') { UI.error = null; return renderError(); }
     if (a === 'retry') { UI.error = null; renderError(); return boot(); }
     if (a === 'queue' && D.project) return router.open(`/jira/servicedesk/projects/${D.project.key}/queues`);
     if (a === 'issue') return router.open(`/browse/${btn.dataset.key}`);
+    if (a === 'open') return router.open(btn.dataset.url);
+    if (a === 'dismissSetup') { saveSetupNote(null); return renderSetup(); }
     if (a === 'toggleSetup') { UI.setupOpen = !UI.setupOpen; return renderSetup(); }
     if (a === 'armReset') { UI.resetArmed = true; return renderSetup(); }
     if (a === 'disarm') { UI.resetArmed = false; return renderSetup(); }
-    if (a === 'loadDemo') { UI.resetArmed = false; return act(btn, 'loadDemo'); }
+    if (a === 'loadDemo') {
+      UI.resetArmed = false;
+      return act(btn, 'loadDemo', {}, { where: 'setup', say: () => 'Demo store loaded up to now. Requests from Jira were kept.' });
+    }
     if (a === 'askZone') return openRovo(`What is open in ${ZONE(UI.selected).name} and what should we do first?`);
     if (a === 'askHandover') return openRovo('Write my shift handover');
     return undefined;
@@ -893,8 +1003,17 @@ document.addEventListener('change', async (e) => {
   if (!sel) return;
   // Busy or refused: put the picker back to what the app has saved.
   if (UI.busy) { renderSetup(); return; }
-  const res = await act(null, 'linkMe', { staffId: sel.value || null });
+  const staffId = sel.value || null;
+  const res = await act(null, 'linkMe', { staffId }, {
+    where: 'setup',
+    say: () => {
+      const name = D.staff[staffId]?.name;
+      return name ? `You are on the roster as ${name}. Work routed to ${name.split(' ')[0]} is assigned to you in Jira.` : 'You are no longer on the roster.';
+    },
+  });
   if (!res || res.error) renderSetup();
+  // The page was redrawn; keep the keyboard on the picker.
+  $('select[data-act="linkMe"]')?.focus();
 });
 document.addEventListener('submit', (e) => {
   const form = e.target.closest('form[data-form]');
@@ -902,11 +1021,9 @@ document.addEventListener('submit', (e) => {
   e.preventDefault();
   const btn = form.querySelector('button[type="submit"]');
   const data = Object.fromEntries(new FormData(form));
-  if (form.dataset.form === 'create') {
-    act(btn, 'createProject', { name: data.name, key: data.key }).then((res) => { if (res && !res.error) { UI.setupOpen = false; UI.projects = null; renderSetup(); } });
-  } else if (data.id) {
-    act(btn, 'useProject', { id: data.id }).then((res) => { if (res && !res.error) { UI.setupOpen = false; renderSetup(); } });
-  }
+  if (!btn || btn.disabled) return;
+  if (form.dataset.form === 'create') setUpProject('create', { name: data.name, key: data.key });
+  else if (data.id) setUpProject('use', { id: data.id });
 });
 new ResizeObserver(() => Pins.layout()).observe($('#stage'));
 
@@ -948,5 +1065,6 @@ async function boot() {
   ME = res.me ?? ME;
   renderAll();
 }
+view.getContext().then((c) => { UI.siteUrl = c?.siteUrl ?? null; if (D && UI.setupDone) renderSetup(); }).catch(() => {});
 rovo.isEnabled().then((on) => { UI.rovo = !!on; if (D) { renderHandover(); renderPanel(UI.selected); } }).catch(() => {});
 boot();

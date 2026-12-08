@@ -252,6 +252,7 @@ test('last week runs Monday to Sunday night; empty shelves show their lost sales
 
 test('the floor page is told which project it is connected to', () => {
   const s = state();
-  assert.deepEqual(floorView(s, { now: NOW, config: { projectKey: 'PF', projectId: '10000' } }).project, { key: 'PF', name: 'PF', id: '10000' });
+  assert.deepEqual(floorView(s, { now: NOW, config: { projectKey: 'PF', projectId: '10000' } }).project, { key: 'PF', name: 'PF', id: '10000', portalId: null });
+  assert.equal(floorView(s, { now: NOW, config: { projectKey: 'PF', projectId: '10000', serviceDeskId: '3' } }).project.portalId, '3');
   assert.equal(floorView(s, { now: NOW }).project, null);
 });

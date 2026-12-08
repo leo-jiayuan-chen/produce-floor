@@ -5,7 +5,7 @@
 import { createDemoStore } from '../src/domain/seed.js';
 import { actingStaffId, decideBatch, decideReport } from '../src/forge/ops.js';
 import { SAMPLE_FIELDS, sampleReports } from '../src/forge/samples.js';
-import { floorView } from '../src/forge/views.js';
+import { doneView, floorView } from '../src/forge/views.js';
 
 const at = new URLSearchParams(globalThis.location?.search ?? '').get('at');
 const clock = () => (at ? new Date(at) : new Date());
@@ -24,6 +24,13 @@ const floor = () => {
   return { floor: floorView(state, { now, config: state.config }), me: { staffId: linked ? linked[0] : null } };
 };
 
+const slow = new URLSearchParams(globalThis.location?.search ?? '').has('slow');
+// What set-up says on a site where the new request type is not on the portal yet.
+const REQUEST_TYPE = {
+  id: '21', name: 'Report a floor problem', created: true, onPortal: false, fields: ['summary', 'description'],
+  note: '"Report a floor problem" is not on the customer portal yet. Add it to a portal group in Project settings > Request types.',
+};
+
 let rev = 1;
 const handlers = {
   getFloor: () => ({ ...floor(), rev }),
@@ -37,24 +44,28 @@ const handlers = {
       reports: state.reports.map((r) => (r.id === out.report.id ? out.report : r)),
       ledger: out.ledgerEntry ? [...state.ledger, out.ledgerEntry] : state.ledger,
     };
-    return { ...floor(), done: { ref, label: out.label, jira: null } };
+    const closed = Boolean(out.report.issueKey) && out.report.status === 'done';
+    return { ...floor(), done: { ...doneView(state, out), ref, jira: null, closedInJira: closed } };
   },
   decideBatch: ({ batchId, decision }) => {
     const now = clock();
     const by = actingStaffId(state, { accountId: 'me', now });
     const out = decideBatch(state, { batchId, decision, by, at: now, ledgerId: `L-${ledgerSeq++}` });
+    const before = state;
     state = { ...state, batches: out.batches, ledger: [...state.ledger, out.ledgerEntry] };
-    return { ...floor(), done: { ref: batchId, label: out.label } };
+    return { ...floor(), done: { ...doneView(before, out), ref: batchId } };
   },
   loadDemo: () => { const config = state.config; state = { ...fresh(), config }; return floor(); },
   listProjects: () => ({ projects: [{ id: '10001', key: 'PF', name: 'Produce floor' }] }),
-  createProject: ({ key, name }) => {
-    state.config = { ...state.config, projectId: '10001', projectKey: String(key).toUpperCase(), projectName: name };
-    return floor();
+  // Set-up on a real site takes about 20 seconds; ?slow=1 waits that long here.
+  createProject: async ({ key, name }) => {
+    await new Promise((r) => setTimeout(r, slow ? 20000 : 2500));
+    state.config = { ...state.config, projectId: '10001', projectKey: String(key).toUpperCase(), projectName: name, serviceDeskId: '3' };
+    return { ...floor(), requestType: { ...REQUEST_TYPE } };
   },
   useProject: ({ id }) => {
-    state.config = { ...state.config, projectId: id, projectKey: 'PF', projectName: 'Produce floor' };
-    return floor();
+    state.config = { ...state.config, projectId: id, projectKey: 'PF', projectName: 'Produce floor', serviceDeskId: '3' };
+    return { ...floor(), requestType: { ...REQUEST_TYPE } };
   },
   linkMe: ({ staffId }) => {
     const map = Object.fromEntries(Object.entries(state.config.staffAccounts ?? {}).filter(([, a]) => a !== 'me'));
@@ -70,7 +81,7 @@ export async function invoke(name, payload = {}) {
   const fn = handlers[name];
   if (!fn) return { error: `No resolver ${name} in preview` };
   try {
-    return structuredClone(fn(payload));
+    return structuredClone(await fn(payload));
   } catch (e) {
     return { error: e.message };
   }
@@ -83,5 +94,5 @@ export const rovo = {
 };
 export const view = {
   submit: async (payload) => console.log('[preview] view.submit', JSON.stringify(payload)),
-  getContext: async () => ({ extension: {} }),
+  getContext: async () => ({ extension: {}, siteUrl: 'https://your-site.atlassian.net' }),
 };

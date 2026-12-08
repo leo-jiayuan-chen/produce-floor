@@ -48,6 +48,33 @@ const qtyText = (qty, unit) => (unit === 'each' ? `${formatNumber(qty)} each` : 
 const staffName = (state, id) => (id ? state.staff.find((s) => s.id === id)?.name ?? id : null);
 const zoneLabel = (state, id) => state.zones.find((z) => z.id === id)?.name ?? id;
 
+/**
+ * What a decision just did, for the floor page's message bar: the decision,
+ * what it was done to ("6 punnets Strawberries 250 g", "Wet floor") and the
+ * money it booked, if any.
+ * @param {any} state the state the decision was made on
+ * @param {{decision: string, label: string, report?: any, item?: any, ledgerEntry?: any}} out
+ */
+export function doneView(state, out) {
+  const r = out.report ?? null;
+  const p = r?.productId ? getProduct(state.products, r.productId) : null;
+  let what;
+  if (r?.type === 'damaged') what = `${formatQty(r.qty, p?.unit ?? 'each')} ${p?.name ?? r.productId}`;
+  else if (r?.type === 'gap') what = `${p?.name ?? r.productId} gap`;
+  else if (r?.type === 'price') what = `${p?.name ?? r.productId} price tag`;
+  else if (r) what = HAZARD_TEXT[r.kind] ?? 'Hazard';
+  else what = `${formatQty(out.ledgerEntry?.qty ?? out.item.qty, out.item.unit)} ${out.item.productName}`;
+  const le = out.ledgerEntry ?? null;
+  return {
+    decision: out.decision,
+    label: out.label,
+    what,
+    zone: zoneLabel(state, r?.zoneId ?? out.item?.zoneId),
+    recoveredCents: le ? le.recoveredCents : null,
+    shrinkCents: le ? le.shrinkCents : null,
+  };
+}
+
 /** "6 punnets Strawberries 250 g, grade C" and similar. */
 export function describeReport(state, r) {
   const p = r.productId ? getProduct(state.products, r.productId) : null;
@@ -368,7 +395,7 @@ export function floorView(state, { now, config = {} }) {
     staff,
     shrink,
     handover,
-    project: config.projectKey ? { key: config.projectKey, name: config.projectName ?? config.projectKey, id: config.projectId } : null,
+    project: config.projectKey ? { key: config.projectKey, name: config.projectName ?? config.projectKey, id: config.projectId, portalId: config.serviceDeskId ?? null } : null,
     demo: { asOf: state.meta?.asOf ?? null },
   };
 }

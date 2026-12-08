@@ -54,7 +54,9 @@ export function triageComment(report, { store, staff, suggestion, assignedInJira
     para(strong('Do: '), text(suggestion)),
     money,
     who,
-    report.duplicateOf ? para(strong('Possible duplicate of '), text(report.duplicateOf)) : null,
+    report.duplicateOf
+      ? para(strong('Possible duplicate of '), text(report.duplicateOf), report.atRiskCents > 0 ? text(': the money at risk is counted there, not again here') : null)
+      : null,
     para(strong('Why')),
     bullets(report.reasons),
   );

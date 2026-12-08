@@ -278,6 +278,21 @@ test('duplicate suggestion appears in the reasons but nothing is merged', () => 
   assert.equal(r.priority, 'P2'); // still triaged in full
 });
 
+test('a damaged repeat says the original covers it instead of booking the stock again', () => {
+  const dmg = { type: 'damaged', zoneId: 'z-berries', productId: 'strawberry', qty: 4, grade: 'C' };
+  const r = triage(report({ ...dmg, now: PEAK }), ctx(PEAK, { openReports: [existing('R-1', dmg, 1)] }));
+  assert.equal(r.duplicateOf, 'R-1');
+  assert.ok(r.reasons.includes('Possible duplicate of R-1 (same damage report in Berries & Stone Fruit, 1 min ago); suggest merging, not merged automatically'));
+  assert.ok(r.reasons.includes('If it is the same stock, R-1 covers it: close this one and nothing is booked twice'));
+  assert.ok(r.reasons.every((line) => !/must be dumped|shrink at cost/.test(line)), r.reasons.join(' | '));
+  assert.ok(r.reasons.every((line) => !/same damaged/.test(line)));
+  // The recommendation is still worked out, for when it turns out to be other stock.
+  assert.equal(r.recommendation.action, 'dump');
+  // Not a repeat: the usual reason.
+  const alone = triage(report({ ...dmg, now: PEAK }), ctx(PEAK));
+  assert.ok(alone.reasons.some((line) => /Grade C must be dumped/.test(line)));
+});
+
 test('duplicates must match type, zone and product, and still be unresolved', () => {
   const others = [
     existing('R-1', { ...berryGap, productId: 'kiwifruit' }, 10),
