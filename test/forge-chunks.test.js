@@ -23,8 +23,15 @@ test('the demo history fits in a few chunks under the KVS limit', () => {
   const data = createDemoStore({ now: '2026-12-02T03:00:00.000Z' });
   const parts = chunkJson(data);
   assert.ok(parts.length >= 2 && parts.length <= 4, `got ${parts.length} chunks`);
-  for (const p of parts) assert.ok(Buffer.byteLength(p, 'utf8') <= CHUNK_BYTES);
+  // KVS stores each piece as a JSON string: the escaped form is what has to fit.
+  for (const p of parts) assert.ok(Buffer.byteLength(JSON.stringify(p), 'utf8') <= CHUNK_BYTES);
   assert.deepEqual(joinJson(parts), JSON.parse(JSON.stringify(data)));
+});
+
+test('quotes count twice: a piece of quotes stays under the cap once escaped', () => {
+  const parts = chunkString('"'.repeat(3000), 1000);
+  for (const p of parts) assert.ok(Buffer.byteLength(JSON.stringify(p), 'utf8') <= 1000);
+  assert.equal(parts.join(''), '"'.repeat(3000));
 });
 
 test('empty and invalid input', () => {

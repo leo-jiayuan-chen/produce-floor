@@ -77,6 +77,11 @@ const ISSUE_TEXT = { missing: 'missing label', wrong_price: 'wrong price', wrong
 /** @param {string} a @param {string} b */
 const byString = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
+/** One report covers one crate or one shelf. Anything bigger is split, and the cap keeps money far from overflow. */
+export const MAX_REPORT_QTY = Object.freeze({ kg: 50, other: 100 });
+export const MAX_FACINGS = 50;
+export const maxReportQty = (unit) => (unit === 'kg' ? MAX_REPORT_QTY.kg : MAX_REPORT_QTY.other);
+
 /**
  * Problems with a report's fields (empty when valid).
  * @param {Partial<Report>} report
@@ -92,10 +97,17 @@ export function validateReport(report, { products, zones }) {
   }
   if (report.type === 'damaged') {
     if (!(typeof report.qty === 'number' && Number.isFinite(report.qty) && report.qty > 0)) errors.push('qty must be a positive number');
+    else {
+      const unit = getProduct(products, /** @type {string} */ (report.productId))?.unit;
+      if (unit && report.qty > maxReportQty(unit)) errors.push(`qty must be at most ${maxReportQty(unit)}`);
+      if (unit && unit !== 'kg' && !Number.isInteger(report.qty)) errors.push('qty must be a whole number');
+    }
     if (!GRADES.includes(/** @type {string} */ (report.grade))) errors.push(`grade must be A, B or C`);
   }
   if (report.type === 'gap' && report.facingsEmpty !== undefined) {
-    if (!(Number.isInteger(report.facingsEmpty) && report.facingsEmpty > 0)) errors.push('facingsEmpty must be a positive integer');
+    if (!(Number.isInteger(report.facingsEmpty) && report.facingsEmpty > 0 && report.facingsEmpty <= MAX_FACINGS)) {
+      errors.push(`facingsEmpty must be a whole number from 1 to ${MAX_FACINGS}`);
+    }
   }
   if (report.type === 'price' && !PRICE_ISSUES.includes(/** @type {string} */ (report.issue))) errors.push(`unknown price issue ${report.issue}`);
   if (report.type === 'hazard' && !HAZARD_KINDS.includes(/** @type {string} */ (report.kind))) errors.push(`unknown hazard kind ${report.kind}`);

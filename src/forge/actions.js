@@ -33,8 +33,10 @@ export async function markdownAction(payload) {
 export async function shrinkAction(payload) {
   return run('shrink', payload, async () => {
     const now = new Date();
-    const raw = (input(payload, 'period') ?? 'this_week').toLowerCase().replace(/\s+/g, '_');
-    const period = raw.includes('last') || raw.includes('previous') ? 'last_week' : raw.includes('day') ? 'day' : 'week';
+    const raw = (input(payload, 'period') ?? 'this_week').toLowerCase().trim().replace(/[\s-]+/g, '_');
+    const PERIODS = { today: 'day', day: 'day', this_week: 'week', week: 'week', last_week: 'last_week', previous_week: 'last_week' };
+    const period = PERIODS[raw];
+    if (!period) return { error: `Period must be today, this_week or last_week (got "${raw}")` };
     return shrinkView(await loadState({ now }), { now, period });
   });
 }

@@ -58,6 +58,32 @@ export async function setConfig(patch) {
   return next;
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Run fn while holding a short-lived KVS lock, so two people acting on the
+ * same thing at once cannot both book it. Waits a few seconds for the lock,
+ * then gives up with a message the page or the agent can show.
+ */
+export async function withLock(name, fn, { waitMs = 8000 } = {}) {
+  const key = `pd:lock:${name}`;
+  const until = Date.now() + waitMs;
+  for (;;) {
+    try {
+      await kvs.set(key, Date.now(), { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 60, unit: 'SECONDS' } });
+      break;
+    } catch (e) {
+      if (Date.now() > until) throw new Error('Someone else is updating this right now; try again in a moment');
+      await sleep(250);
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    await kvs.delete(key).catch(() => {});
+  }
+}
+
 /**
  * Generate a fresh demo store whose 30-day history runs up to `now`, plus a
  * few open sample reports. Reports and ledger entries from Jira are kept.
@@ -81,12 +107,27 @@ export async function loadDemoStore(now = new Date()) {
   const stale = [...oldReports, ...oldLedger].filter((e) => !e.value?.issueKey).map((e) => e.key);
   await inParallel(stale, 10, (key) => kvs.delete(key));
   await inParallel(live, 10, (r) => kvs.set(REPORT + r.id, r));
+  // Kept Jira reports may point at demo reports that no longer exist, or whose
+  // ids now belong to something else.
+  const kept = oldReports.map((e) => e.value).filter((r) => r?.issueKey);
+  const keptIds = new Set(kept.map((r) => r.id));
+  await inParallel(kept.map((r) => unlinkDemo(r, keptIds)).filter(Boolean), 10, (r) => kvs.set(REPORT + r.id, r));
 
   await kvs.set(META, { version: VERSION, gen, chunks: chunks.length, asOf: now.toISOString(), loadedAt: new Date().toISOString() });
   if (old && old.gen !== gen) {
     await inParallel([...Array(old.chunks).keys()], 4, (i) => kvs.delete(`${HIST}${old.gen}:${i}`));
   }
   return { asOf: now.toISOString(), reports: data.reports.length + live.length - resolved.length, live: live.length };
+}
+
+/** The report without links to anything outside `keep`, or null if it had none. */
+export function unlinkDemo(report, keep) {
+  const dup = report.duplicateOf && !keep.has(report.duplicateOf);
+  const related = (report.relatedIds ?? []).filter((id) => keep.has(id));
+  if (!dup && related.length === (report.relatedIds ?? []).length) return null;
+  const next = { ...report, relatedIds: related };
+  if (dup) delete next.duplicateOf;
+  return next;
 }
 
 const catalogOf = (data) => ({

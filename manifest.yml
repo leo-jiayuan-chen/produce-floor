@@ -39,7 +39,10 @@ modules:
 
         - "Write my shift handover": call get-shift-handover and write a
         handover note: who is on, do first, open by zone, waiting for delivery,
-        done this shift, shrink this shift.
+        done this shift, shrink this shift. The action covers the shift on
+        now; say which shift that is (from shiftStarted). If someone asks for
+        another shift, such as "the late shift" in the morning, write it from
+        the current data and say it is as of now.
 
         - Questions about one zone: call get-zone-status with the zone named.
 
@@ -181,6 +184,9 @@ modules:
       resource: portal-ui
       resolver:
         function: portalResolver
+      unlicensedAccess:
+        - customer
+        - unlicensed
   trigger:
     - key: pd-installed
       function: onInstalled
@@ -191,6 +197,8 @@ modules:
       events:
         - avi:jira:created:issue
         - avi:jira:updated:issue
+        - avi:jira:commented:issue
+        - avi:jira:deleted:issue
       filter:
         ignoreSelf: true
   function:

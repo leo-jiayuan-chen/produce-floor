@@ -81,7 +81,20 @@ test('panel values are coerced and fill the zone from the product', () => {
   const { report, missing } = reportFromPanel({ report: { type: 'damaged', productId: 'gala', qty: '2.5', grade: 'B', junk: 1 } }, ctx);
   assert.deepEqual(missing, []);
   assert.deepEqual(report, { type: 'damaged', productId: 'gala', qty: 2.5, grade: 'B', zoneId: 'z-apples' });
-  assert.deepEqual(missingFields({ type: 'gap', zoneId: 'z-apples', productId: 'gala', facingsEmpty: 1.5 }, ctx), ['facingsEmpty must be a positive integer']);
+  assert.deepEqual(missingFields({ type: 'gap', zoneId: 'z-apples', productId: 'gala', facingsEmpty: 1.5 }, ctx), ['how many facings are empty (a whole number up to 50)']);
+});
+
+test('a quantity too big for one report is asked again, not triaged', () => {
+  const loose = ctx.products.find((p) => p.unit === 'kg');
+  const each = ctx.products.find((p) => p.unit !== 'kg');
+  const base = (p, qty) => ({ type: 'damaged', zoneId: p.zoneId, productId: p.id, grade: 'B', qty });
+  assert.deepEqual(missingFields(base(loose, 50), ctx), []);
+  assert.match(missingFields(base(loose, 50.5), ctx)[0], /up to 50 kg/);
+  assert.deepEqual(missingFields(base(each, 100), ctx), []);
+  assert.match(missingFields(base(each, 101), ctx)[0], /up to 100 whole items/);
+  assert.match(missingFields(base(each, 2.5), ctx)[0], /whole items/);
+  assert.match(missingFields(base(each, 15000000000000), ctx)[0], /split anything bigger/);
+  assert.match(reportFromText(`15000000000000 punnets strawberries mouldy`, ctx).missing.join(' '), /split anything bigger/);
 });
 
 test('the panel wins, and text only fills what the panel left out', () => {

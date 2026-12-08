@@ -88,7 +88,8 @@ export function periodRange(period, now, store, offset = 0) {
  * @param {{from?: Date|string|number, to?: Date|string|number, now: Date|string|number, store: Partial<Store>}} args
  */
 export function gapLostSalesCents(report, product, { from, to, now, store }) {
-  if (report.type !== 'gap' || report.duplicateOf) return 0;
+  // A duplicate, or a request closed as not needed (cancelled, deleted), lost nothing of its own.
+  if (report.type !== 'gap' || report.duplicateOf || report.resolution === 'cancelled' || report.resolution === 'deleted') return 0;
   const nowMs = toDate(now).getTime();
   const created = toDate(report.createdAt).getTime();
   const ended = report.resolvedAt ? toDate(report.resolvedAt).getTime() : nowMs;

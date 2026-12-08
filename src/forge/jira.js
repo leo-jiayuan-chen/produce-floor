@@ -30,7 +30,25 @@ async function call(what, path, { method = 'GET', body, as = 'app' } = {}) {
 }
 
 export function getIssue(key) {
-  return call('Read issue', route`/rest/api/3/issue/${key}?fields=summary,description,created,project,status,priority,reporter,assignee,issuetype`);
+  return call('Read issue', route`/rest/api/3/issue/${key}?fields=summary,description,created,project,status,resolution,priority,reporter,assignee,issuetype`);
+}
+
+/** One comment, with its ADF body and visibility. */
+export function getComment(key, id) {
+  return call('Read comment', route`/rest/api/3/issue/${key}/comment/${id}`);
+}
+
+/**
+ * Which of `permissions` the signed-in user has on a project or an issue.
+ * @returns {Promise<Record<string, boolean>>}
+ */
+export async function myPermissions({ projectId, issueKey, permissions }) {
+  const list = permissions.join(',');
+  const path = issueKey
+    ? route`/rest/api/3/mypermissions?issueKey=${issueKey}&permissions=${list}`
+    : route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=${list}`;
+  const out = await call('Check permissions', path, { as: 'user' });
+  return Object.fromEntries(permissions.map((p) => [p, Boolean(out?.permissions?.[p]?.havePermission)]));
 }
 
 export async function listIssuePropertyKeys(key) {
@@ -122,16 +140,31 @@ export async function closeIssue(key) {
   return t.to.name;
 }
 
+const MAX_PAGES = 20;
+
 export async function listServiceDesks(as = 'user') {
-  const out = await call('List service projects', route`/rest/api/3/project/search?typeKey=service_desk&maxResults=50`, { as });
-  return (out?.values ?? []).map((p) => ({ id: p.id, key: p.key, name: p.name }));
+  const projects = [];
+  for (let page = 0, startAt = 0; page < MAX_PAGES; page++) {
+    const out = await call('List service projects', route`/rest/api/3/project/search?typeKey=service_desk&maxResults=50&startAt=${startAt}`, { as });
+    const values = out?.values ?? [];
+    projects.push(...values.map((p) => ({ id: p.id, key: p.key, name: p.name })));
+    if (out?.isLast !== false || values.length === 0) break;
+    startAt += values.length;
+  }
+  return projects;
 }
 
 /** The service desk (portal) id of a service project, or null if it has none yet. */
 export async function serviceDeskIdOf(projectId, as = 'app') {
-  const out = await call('List service desks', route`/rest/servicedeskapi/servicedesk?limit=100`, { as });
-  const desk = (out?.values ?? []).find((v) => String(v.projectId) === String(projectId));
-  return desk ? String(desk.id) : null;
+  for (let page = 0, start = 0; page < MAX_PAGES; page++) {
+    const out = await call('List service desks', route`/rest/servicedeskapi/servicedesk?limit=100&start=${start}`, { as });
+    const values = out?.values ?? [];
+    const desk = values.find((v) => String(v.projectId) === String(projectId));
+    if (desk) return String(desk.id);
+    if (out?.isLastPage !== false || values.length === 0) break;
+    start += values.length;
+  }
+  return null;
 }
 
 export async function myself(as = 'user') {

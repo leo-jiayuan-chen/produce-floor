@@ -1,15 +1,17 @@
 // Jira events for the configured service project:
-//   created  -> read the request, triage it, write the result back to Jira
-//   updated  -> a request moved to Done in Jira closes the report here too
+//   created   -> read the request, triage it, write the result back to Jira
+//   commented -> a request that was missing details is read again with the reply
+//   updated   -> a request moved to Done in Jira closes the report here too
+//   deleted   -> the report leaves the floor without booking anything
 
 import { adfToText, askForInfoComment, decisionComment, JIRA_PRIORITY, triageComment } from './adf.js';
 import { intakeReport } from './intake.js';
 import {
-  addComment, assignIssue, findPanelValue, getIssue, getIssueProperty, setIssueProperty, setPriority, TRIAGE_PROPERTY,
+  addComment, assignIssue, findPanelValue, getComment, getIssue, getIssueProperty, setIssueProperty, setPriority, TRIAGE_PROPERTY,
 } from './jira.js';
 import { actingStaffId, decideReport, reportDecisions } from './ops.js';
 import { reportFromRequest } from './parse.js';
-import { getConfig, getReport, loadState, newLedgerId, saveLedgerEntry, saveReport } from './storage.js';
+import { getConfig, getReport, loadState, newLedgerId, saveLedgerEntry, saveReport, withLock } from './storage.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -18,8 +20,10 @@ const inProject = (config, issue) =>
 
 export async function onIssueEvent(event) {
   const config = await getConfig();
+  if (event.eventType === 'avi:jira:deleted:issue') return onDeleted(event);
   if (!inProject(config, event.issue)) return;
   if (event.eventType === 'avi:jira:created:issue') return onCreated(event, config);
+  if (event.eventType === 'avi:jira:commented:issue') return onCommented(event, config);
   if (event.eventType === 'avi:jira:updated:issue') return onUpdated(event);
 }
 
@@ -35,18 +39,56 @@ async function panelValue(key) {
 
 async function onCreated(event, config) {
   const key = event.issue.key;
-  if (await getReport(key)) return; // events can arrive twice
-  const [issue, panel, state] = await Promise.all([getIssue(key), panelValue(key), loadState()]);
+  // Events can arrive twice; a retry after a timeout still finishes the Jira side.
+  await withLock(`t:${key}`, async () => {
+    const existing = await getReport(key);
+    if (existing?.jira) return;
+    if (existing) {
+      await writeTriage(key, existing, await loadState(), config);
+      return;
+    }
+    await triageIssue(key, config, { panel: await panelValue(key) });
+  });
+}
+
+/** A reply on a request the app asked about: read it again with everything said so far. */
+async function onCommented(event, config) {
+  const key = event.issue.key;
+  if (await getReport(key)) return;
+  const asked = await getIssueProperty(key, TRIAGE_PROPERTY);
+  if (asked?.status !== 'needs_info') return;
+  let reply = '';
+  if (event.comment?.id) {
+    try {
+      reply = adfToText((await getComment(key, event.comment.id))?.body).trim();
+    } catch (e) {
+      console.warn(`${key}: could not read the reply: ${e.message}`);
+    }
+  }
+  const replies = [...(asked.replies ?? []), reply].filter(Boolean).slice(-5);
+  await withLock(`t:${key}`, async () => {
+    if (await getReport(key)) return;
+    const found = await findPanelValue(key);
+    await triageIssue(key, config, { panel: found, replies, asked });
+  });
+}
+
+async function triageIssue(key, config, { panel, replies = [], asked = null }) {
+  const [issue, state] = await Promise.all([getIssue(key), loadState()]);
   const summary = issue.fields.summary ?? '';
   const description = adfToText(issue.fields.description).trim();
-  const parsed = reportFromRequest({ panel: panel?.value, text: `${summary}\n${description}` }, state);
+  const text = [summary, description, ...replies].join('\n');
+  const parsed = reportFromRequest({ panel: panel?.value, text }, state);
 
   if (parsed.missing.length > 0) {
-    const asked = await getIssueProperty(key, TRIAGE_PROPERTY);
-    if (asked?.status === 'needs_info') return;
-    await setIssueProperty(key, TRIAGE_PROPERTY, { status: 'needs_info', missing: parsed.missing, draft: parsed.report });
-    await addComment(key, askForInfoComment(parsed.missing), { internal: false });
-    console.log(`${key}: asked for ${parsed.missing.join('; ')}`);
+    const before = asked ?? await getIssueProperty(key, TRIAGE_PROPERTY);
+    const same = before?.status === 'needs_info' && JSON.stringify(before.missing) === JSON.stringify(parsed.missing);
+    await setIssueProperty(key, TRIAGE_PROPERTY, { status: 'needs_info', missing: parsed.missing, draft: parsed.report, replies });
+    // Ask once per set of missing details, not on every comment.
+    if (!same) {
+      await addComment(key, askForInfoComment(parsed.missing), { internal: false });
+      console.log(`${key}: asked for ${parsed.missing.join('; ')}`);
+    }
     return;
   }
 
@@ -59,13 +101,17 @@ async function onCreated(event, config) {
       issueKey: key,
       issueId: issue.id,
       source: 'jira',
-      parsedFrom: parsed.source,
+      parsedFrom: replies.length ? `${parsed.source}+reply` : parsed.source,
       note,
       reportedBy: issue.fields.reporter?.accountId ?? null,
     },
   }, state);
   await saveReport(report);
+  await writeTriage(key, report, state, config);
+}
 
+/** Priority, assignee, triage property and the internal note, each on its own. */
+async function writeTriage(key, report, state, config) {
   const accountId = report.assigneeId ? config.staffAccounts?.[report.assigneeId] : null;
   const suggestion = reportDecisions(state, report)[0]?.label ?? 'Check it';
   const jira = {};
@@ -86,7 +132,7 @@ async function onCreated(event, config) {
     jira.comment = e.message;
   }
   await saveReport({ ...report, jira });
-  console.log(`${key}: ${report.type} ${report.priority} via ${parsed.source}; jira ${JSON.stringify(jira)}`);
+  console.log(`${key}: ${report.type} ${report.priority} via ${report.parsedFrom}; jira ${JSON.stringify(jira)}`);
 }
 
 function propertyValue(report, suggestion) {
@@ -108,6 +154,12 @@ function propertyValue(report, suggestion) {
   };
 }
 
+/** Closed without the work being done: cancelled, declined, won't do, duplicate. */
+export function closedWithoutWork(fields) {
+  const words = `${fields?.resolution?.name ?? ''} ${fields?.status?.name ?? ''}`.toLowerCase();
+  return /\b(cancel+ed|cancel|declined|won'?t do|duplicate|rejected)\b/.test(words);
+}
+
 async function onUpdated(event) {
   const statusChange = (event.changelog?.items ?? []).find((i) => i.field === 'status');
   if (!statusChange) return;
@@ -117,15 +169,37 @@ async function onUpdated(event) {
   const issue = await getIssue(key);
   if (issue.fields.status?.statusCategory?.key !== 'done') return;
   const now = new Date();
-  const state = await loadState({ now });
-  const by = actingStaffId(state, { accountId: event.atlassianId, now });
-  const decision = stored.type === 'gap' ? 'restock' : undefined;
-  const out = decideReport(state, { ref: key, decision, by, at: now, ledgerId: newLedgerId(now) });
-  if (out.ledgerEntry) await saveLedgerEntry(out.ledgerEntry);
-  await saveReport({ ...out.report, closedIn: 'jira' });
-  if (out.ledgerEntry) {
-    const byName = state.staff.find((s) => s.id === by)?.name ?? by;
-    await addComment(key, decisionComment({ label: out.label, byName, via: 'when the request was closed', ledgerEntry: out.ledgerEntry }));
-  }
-  console.log(`${key}: closed in Jira as ${out.decision}`);
+  await withLock(`r:${key.toUpperCase()}`, async () => {
+    const state = await loadState({ now });
+    const current = state.reports.find((r) => r.id === key);
+    if (!current || current.status === 'done') return;
+    const by = actingStaffId(state, { accountId: event.atlassianId, now });
+    if (closedWithoutWork(issue.fields)) {
+      // Nothing was dumped or restocked, so nothing is booked.
+      await saveReport({
+        ...current, status: 'done', resolvedAt: now.toISOString(), resolvedBy: by, resolution: 'cancelled', decision: 'cancelled', closedIn: 'jira',
+      });
+      console.log(`${key}: closed in Jira without the work (${issue.fields.resolution?.name ?? issue.fields.status?.name})`);
+      return;
+    }
+    const decision = current.type === 'gap' ? 'restock' : undefined;
+    const out = decideReport(state, { ref: key, decision, by, at: now, ledgerId: newLedgerId(now) });
+    if (out.ledgerEntry) await saveLedgerEntry(out.ledgerEntry);
+    await saveReport({ ...out.report, closedIn: 'jira' });
+    if (out.ledgerEntry) {
+      const byName = state.staff.find((s) => s.id === by)?.name ?? by;
+      await addComment(key, decisionComment({ label: out.label, byName, via: 'when the request was closed', ledgerEntry: out.ledgerEntry }));
+    }
+    console.log(`${key}: closed in Jira as ${out.decision}`);
+  });
+}
+
+/** A deleted request leaves the floor; nothing is booked for it. */
+async function onDeleted(event) {
+  const key = event.issue?.key;
+  if (!key) return;
+  const stored = await getReport(key);
+  if (!stored || stored.status === 'done') return;
+  await saveReport({ ...stored, status: 'done', resolvedAt: new Date().toISOString(), resolution: 'deleted', decision: 'deleted', closedIn: 'deleted' });
+  console.log(`${key}: deleted in Jira`);
 }

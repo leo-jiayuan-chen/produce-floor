@@ -2,7 +2,9 @@
 // panel (issue property), else from the summary and description text.
 
 import { GRADES } from '../domain/disposition.js';
-import { HAZARD_KINDS, PRICE_ISSUES, REPORT_TYPES, validateReport } from '../domain/triage.js';
+import {
+  HAZARD_KINDS, MAX_FACINGS, MAX_REPORT_QTY, maxReportQty, PRICE_ISSUES, REPORT_TYPES, validateReport,
+} from '../domain/triage.js';
 
 /** Fields the panel submits. Anything else is ignored. */
 const PANEL_FIELDS = ['type', 'zoneId', 'productId', 'qty', 'grade', 'facingsEmpty', 'issue', 'kind'];
@@ -156,8 +158,16 @@ export function missingFields(report, ctx) {
   if (!report.zoneId || !ctx.zones.some((z) => z.id === report.zoneId)) missing.push('where on the floor');
   if (report.type !== 'hazard' && (!report.productId || !ctx.products.some((p) => p.id === report.productId))) missing.push('which product');
   if (report.type === 'damaged') {
+    const unit = ctx.products.find((p) => p.id === report.productId)?.unit;
     if (!(typeof report.qty === 'number' && report.qty > 0)) missing.push('how much (quantity)');
+    else if (unit && (report.qty > maxReportQty(unit) || (unit !== 'kg' && !Number.isInteger(report.qty)))) {
+      missing.push(`how much (one report covers up to ${unit === 'kg' ? `${MAX_REPORT_QTY.kg} kg` : `${MAX_REPORT_QTY.other} whole items`}; split anything bigger)`);
+    }
     if (!GRADES.includes(report.grade)) missing.push('how bad (grade A cosmetic, B soft, C mould or rot)');
+  }
+  if (report.type === 'gap' && report.facingsEmpty !== undefined
+    && !(Number.isInteger(report.facingsEmpty) && report.facingsEmpty > 0 && report.facingsEmpty <= MAX_FACINGS)) {
+    missing.push(`how many facings are empty (a whole number up to ${MAX_FACINGS})`);
   }
   if (report.type === 'price' && !PRICE_ISSUES.includes(report.issue)) missing.push('what is wrong with the tag');
   if (report.type === 'hazard' && !HAZARD_KINDS.includes(report.kind)) missing.push('what kind of hazard');

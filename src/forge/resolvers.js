@@ -3,7 +3,7 @@
 
 import * as resolverModule from '@forge/resolver';
 import { applyBatchDecision, applyReportDecision } from './decide.js';
-import { createServiceProject, getProject, listServiceDesks, myself, serviceDeskIdOf } from './jira.js';
+import { createServiceProject, getProject, listServiceDesks, myPermissions, myself, serviceDeskIdOf } from './jira.js';
 import { panelShows } from './panel.js';
 import { getConfig, loadCatalog, loadDemoStore, loadState, setConfig } from './storage.js';
 import { floorView } from './views.js';
@@ -19,10 +19,19 @@ async function floorFor(accountId) {
   const state = await loadState({ now });
   const config = state.config ?? {};
   const linked = Object.entries(config.staffAccounts ?? {}).find(([, acc]) => acc && acc === accountId);
-  return {
-    floor: floorView(state, { now, config }),
-    me: { staffId: linked ? linked[0] : null },
-  };
+  const floor = floorView(state, { now, config });
+  // What people wrote on the requests is only for those who can see the project.
+  if (config.projectId && !(await canBrowse(config.projectId))) floor.items = floor.items.map(({ note, ...rest }) => rest);
+  return { floor, me: { staffId: linked ? linked[0] : null } };
+}
+
+async function canBrowse(projectId) {
+  try {
+    return (await myPermissions({ projectId, permissions: ['BROWSE_PROJECTS'] })).BROWSE_PROJECTS;
+  } catch (e) {
+    console.warn(`Browse check skipped: ${e.message}`);
+    return false;
+  }
 }
 
 /** Wrap a handler so failures come back as { error } instead of a rejected invoke. */
@@ -71,6 +80,9 @@ floor.define('createProject', safe('createProject', async ({ key, name }, ctx) =
 
 floor.define('useProject', safe('useProject', async ({ id }, ctx) => {
   if (!id) return { error: 'Pick a project' };
+  // Every new request in the connected project gets triaged, so only its admins may connect it.
+  const perms = await myPermissions({ projectId: id, permissions: ['ADMINISTER_PROJECTS'] });
+  if (!perms.ADMINISTER_PROJECTS) return { error: 'Only an admin of that project can connect it' };
   const p = await getProject(id, 'user');
   await setConfig({ projectId: String(p.id), projectKey: p.key, projectName: p.name, serviceDeskId: await deskOf(p.id) });
   return floorFor(ctx.accountId);
@@ -108,7 +120,10 @@ portal.define('portalOptions', safe('portalOptions', async (_p, ctx) => {
   let config = await getConfig();
   if (config.projectId && !config.serviceDeskId) {
     const serviceDeskId = await deskOf(config.projectId);
-    if (serviceDeskId) config = await setConfig({ serviceDeskId });
+    // Only if the project was not changed while we looked.
+    const now = await getConfig();
+    if (serviceDeskId && now.projectId === config.projectId) config = await setConfig({ serviceDeskId });
+    else config = now;
   }
   const portalId = ctx.extension?.portal?.id;
   const show = panelShows({ portalId, config });

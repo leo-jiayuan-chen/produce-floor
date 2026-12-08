@@ -446,7 +446,10 @@ test('validateReport lists every problem; triage refuses an invalid report', () 
   assert.deepEqual(v({ type: 'complaint', zoneId: 'z-berries' }), ['unknown type complaint']);
   assert.deepEqual(v({ type: 'gap', zoneId: 'z-cool-room', productId: 'strawberry' }), ['unknown zone z-cool-room']);
   assert.deepEqual(v({ type: 'gap', zoneId: 'z-berries', productId: 'durian' }), ['unknown product durian']);
-  assert.deepEqual(v({ type: 'gap', zoneId: 'z-berries', productId: 'strawberry', facingsEmpty: 0 }), ['facingsEmpty must be a positive integer']);
+  assert.deepEqual(v({ type: 'gap', zoneId: 'z-berries', productId: 'strawberry', facingsEmpty: 0 }), ['facingsEmpty must be a whole number from 1 to 50']);
+  assert.deepEqual(v({ type: 'gap', zoneId: 'z-berries', productId: 'strawberry', facingsEmpty: 51 }), ['facingsEmpty must be a whole number from 1 to 50']);
+  assert.deepEqual(v({ type: 'damaged', zoneId: 'z-berries', productId: 'strawberry', qty: 101, grade: 'C' }), ['qty must be at most 100']);
+  assert.deepEqual(v({ type: 'damaged', zoneId: 'z-berries', productId: 'strawberry', qty: 2.5, grade: 'C' }), ['qty must be a whole number']);
   assert.deepEqual(v({ type: 'damaged', zoneId: 'z-berries', productId: 'strawberry', qty: 0, grade: 'D' }), ['qty must be a positive number', 'grade must be A, B or C']);
   assert.deepEqual(v({ type: 'price', zoneId: 'z-ground', productId: 'potato', issue: 'typo' }), ['unknown price issue typo']);
   assert.deepEqual(v({ type: 'hazard', zoneId: 'z-ground', kind: 'fire' }), ['unknown hazard kind fire']);
