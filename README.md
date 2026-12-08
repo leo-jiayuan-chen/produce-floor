@@ -53,8 +53,9 @@ request forms. Once it is connected, it appears only on that project's portal.
    Within a few seconds it has a priority (P1 to P4 map to Highest, High,
    Medium and Low), an internal note with the suggested action and the money
    at risk, and an assignee if you linked yourself in step 3 of the set-up.
-   Work goes to whoever is rostered at the store's local time (Sydney); at
-   night it waits for the opening shift, and the note says so.
+   Work goes to whoever is rostered at the store's local time (Sydney). The
+   demo roster has a night fill from 22:00 to 04:00 Sunday to Friday; when
+   nobody is on, the clock waits for the next shift, and the note says so.
 4. Reload the floor page. The report shows in its zone and the totals at the
    top move.
 

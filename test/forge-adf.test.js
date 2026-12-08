@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDemoStore } from '../src/domain/seed.js';
 import { adfToText, askForInfoComment, clockTime, decisionComment, triageComment } from '../src/forge/adf.js';
-import { sampleReports } from '../src/forge/samples.js';
+import { SAMPLE_FIELDS, sampleReports } from '../src/forge/samples.js';
 
 const NOW = '2026-12-02T03:15:00.000Z';
-const data = createDemoStore({ now: NOW });
+const data = createDemoStore({ now: NOW, liveSamples: SAMPLE_FIELDS });
 const samples = sampleReports(data, NOW);
 
 const flat = (doc) => adfToText(doc);

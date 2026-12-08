@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDemoStore } from '../src/domain/seed.js';
-import { sampleReports } from '../src/forge/samples.js';
+import { SAMPLE_FIELDS, sampleReports } from '../src/forge/samples.js';
 import { decideReport } from '../src/forge/ops.js';
 import { markdownList } from '../src/domain/expiry.js';
 import { describeReport, dueState, floorView, handoverView, markdownView, resolveZone, shrinkView, zoneView } from '../src/forge/views.js';
@@ -9,7 +9,7 @@ import { describeReport, dueState, floorView, handoverView, markdownView, resolv
 const NOW = '2026-12-02T03:15:00.000Z'; // Wed 14:15 Sydney
 
 function state(now = NOW) {
-  const data = createDemoStore({ now });
+  const data = createDemoStore({ now, liveSamples: SAMPLE_FIELDS });
   return { ...data, reports: [...data.reports, ...sampleReports(data, now)], config: {} };
 }
 

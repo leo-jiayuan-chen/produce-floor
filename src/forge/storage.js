@@ -17,7 +17,7 @@ import { createDemoStore } from '../domain/seed.js';
 import { isUnresolved } from '../domain/triage.js';
 import { chunkJson, joinJson } from './chunks.js';
 import { mergeLedger, mergeReports } from './merge.js';
-import { sampleReports } from './samples.js';
+import { SAMPLE_FIELDS, sampleReports } from './samples.js';
 
 const META = 'pd:meta';
 const CONFIG = 'pd:config';
@@ -89,7 +89,7 @@ export async function withLock(name, fn, { waitMs = 8000 } = {}) {
  * few open sample reports. Reports and ledger entries from Jira are kept.
  */
 export async function loadDemoStore(now = new Date()) {
-  const data = createDemoStore({ now });
+  const data = createDemoStore({ now, liveSamples: SAMPLE_FIELDS });
   const old = await kvs.get(META);
   const gen = now.getTime().toString(36);
   const resolved = data.reports.filter((r) => !isUnresolved(r));

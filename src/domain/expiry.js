@@ -139,7 +139,8 @@ function shownDays(exact, remaining) {
  * the older regular-price stock of the same product. When the regular-price
  * stock on the shelf will not sell before the newest batch runs out of days,
  * only the excess is marked down, taken from the oldest stock first (a whole
- * batch, then part of the next), so the rest sells in time at full price.
+ * batch, then part of the next), so the rest can sell before it runs out of
+ * days. The date rule still marks down whatever is left near the end.
  * Stock flagged for markdown moves to the markdown area and stops counting
  * against the shelf.
  * @param {{batches: Batch[], products: Product[], now: Date|string|number, store?: Partial<Store>}} args

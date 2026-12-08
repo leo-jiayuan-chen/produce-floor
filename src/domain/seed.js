@@ -324,9 +324,13 @@ function overSendForDemo({ stock, products, caseQty, now, store }) {
 
 /**
  * Build the demo store.
- * @param {{seed?: number, now: Date|string|number}} args `now` is required: history runs up to it
+ * `liveSamples` are the reports the app adds on top as live work (type, zone,
+ * product). The history leaves those alone for long enough before `now` that
+ * a sample is never a repeat of a history report, so "Dump the strawberries"
+ * always finds the sample first.
+ * @param {{seed?: number, now: Date|string|number, liveSamples?: {type: string, zoneId: string, productId?: string}[]}} args `now` is required: history runs up to it
  */
-export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} */ ({})) {
+export function createDemoStore({ seed = DEFAULT_SEED, now, liveSamples = [] } = /** @type {any} */ ({})) {
   if (now === undefined || now === null) throw new TypeError('createDemoStore needs `now`: the demo history runs up to it');
   if (!Number.isInteger(seed)) throw new TypeError(`seed must be an integer, got ${seed}`);
   const nowDate = toDate(now);
@@ -343,6 +347,18 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
   const tz = storeTimeZone(store);
   const deliveryMinutes = parseHHMM(settings.delivery.time);
   const walkMinutes = parseHHMM(MARKDOWN_WALK);
+  // Longest a sample is placed before now (samples.js), plus a margin.
+  const SAMPLE_LEAD_MINUTES = 120;
+  /** @param {any} report @param {number} t */
+  const clashesWithSample = (report, t) =>
+    liveSamples.some(
+      (sample) =>
+        sample.type === report.type &&
+        sample.zoneId === report.zoneId &&
+        (sample.type === 'hazard' || sample.productId === report.productId) &&
+        // A gap waiting for the delivery catches repeats for up to a day.
+        nowMs - t <= (sample.type === 'gap' ? 24 * 60 : settings.duplicateWindowMinutes[/** @type {'damaged'} */ (sample.type)] + SAMPLE_LEAD_MINUTES) * MS_PER_MINUTE,
+    );
   const today = localDayNumber(nowDate, tz);
   const firstDay = today - HISTORY_DAYS;
 
@@ -609,6 +625,7 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
       const createdAt = at(draft.minute);
       const t = createdAt.getTime();
       if (t > nowMs) continue;
+      if (clashesWithSample(draft.report, t)) continue;
       const on = onShiftAt(createdAt);
       active = active.filter((a) => a.resolvedAt > t);
       const openReports = active.map((a) => {
@@ -634,6 +651,11 @@ export function createDemoStore({ seed = DEFAULT_SEED, now } = /** @type {any} *
             : []
           : undefined;
       const result = triage(input, { products, zones, staff, shifts, openReports, batches, now: createdAt, store });
+      // A repeat whose original was already fixed would be a new gap that never happened.
+      if (draft.copyOf && !result.duplicateOf) {
+        reportSeq -= 1;
+        continue;
+      }
       // A repeat report comes from someone other than whoever reported it
       // first; with nobody else on shift it is not made at all.
       const first = new Set([draft.copyOf?.reportedBy, active.find((a) => a.report.id === result.duplicateOf)?.report.reportedBy].filter(Boolean));

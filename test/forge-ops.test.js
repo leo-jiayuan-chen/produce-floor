@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { createDemoStore } from '../src/domain/seed.js';
 import { markdownList } from '../src/domain/expiry.js';
 import { isUnresolved } from '../src/domain/triage.js';
-import { sampleReports, SAMPLE_DRAFTS } from '../src/forge/samples.js';
+import { sampleReports, SAMPLE_DRAFTS, SAMPLE_FIELDS } from '../src/forge/samples.js';
 import { actingStaffId, batchDecisions, decideBatch, decideReport, findReport, reportDecisions } from '../src/forge/ops.js';
 
 const NOW = '2026-12-02T03:15:00.000Z'; // Wed 2 Dec 14:15 in Sydney
 
 function state(now = NOW) {
-  const data = createDemoStore({ now });
+  const data = createDemoStore({ now, liveSamples: SAMPLE_FIELDS });
   const samples = sampleReports(data, now);
   return { ...data, reports: [...data.reports, ...samples], config: {}, samples };
 }
@@ -141,4 +141,14 @@ test('the acting staff member comes from the account map, else the lead on shift
   assert.equal(actingStaffId({ ...s, config: { staffAccounts: { S05: 'acc-1' } } }, { accountId: 'acc-1', now: NOW }), 'S05');
   const lead = actingStaffId(s, { accountId: 'nobody', now: NOW });
   assert.equal(s.staff.find((m) => m.id === lead).role, 'lead');
+});
+
+test('a live sample is never a repeat of an older demo report, whatever time the demo is set up', () => {
+  // These set-up times used to put the strawberry or banana sample on top of an open history report.
+  for (const local of ['2026-12-03T12:00', '2026-12-09T14:20', '2026-12-12T14:00', '2026-12-12T14:20']) {
+    const now = new Date(`${local}:00+11:00`).toISOString();
+    const data = createDemoStore({ now, liveSamples: SAMPLE_FIELDS });
+    const history = new Set(data.reports.map((r) => r.id));
+    for (const s of sampleReports(data, now)) assert.ok(!history.has(s.duplicateOf), `${local}: ${s.productId ?? s.zoneId} repeats ${s.duplicateOf}`);
+  }
 });

@@ -286,15 +286,14 @@ test('the demo moment: Saturday peak, and the morning markdown list is waiting',
 });
 
 test('a slow seller is marked down in part: the rest of its batch stays on the shelf', () => {
-  for (const d of stores) {
-    const slow = d.ledger.filter((e) => e.reason === 'slow_seller');
-    assert.ok(slow.length > 0);
-    // The rest shows up again: a later ledger entry for the same batch, or still on hand.
-    const later = slow.filter(
-      (e) => d.batches.some((b) => b.batchId === e.batchId) || d.ledger.some((x) => x !== e && x.batchId === e.batchId && x.decidedAt > e.decidedAt),
-    );
-    assert.ok(later.length > 0, `none of ${slow.length} slow-seller markdowns left anything on the shelf`);
-  }
+  // Slow sellers are rare in a month of history, so look across the four set-ups together.
+  const slow = stores.flatMap((d) => d.ledger.filter((e) => e.reason === 'slow_seller').map((e) => ({ d, e })));
+  assert.ok(slow.length > 0);
+  // The rest shows up again: a later ledger entry for the same batch, or still on hand.
+  const later = slow.filter(
+    ({ d, e }) => d.batches.some((b) => b.batchId === e.batchId) || d.ledger.some((x) => x !== e && x.batchId === e.batchId && x.decidedAt > e.decidedAt),
+  );
+  assert.ok(later.length > 0, `none of ${slow.length} slow-seller markdowns left anything on the shelf`);
 });
 
 test('on the Saturday peak a team member, not just the lead, covers each multideck', () => {

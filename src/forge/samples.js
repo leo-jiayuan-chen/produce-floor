@@ -14,6 +14,9 @@ export const SAMPLE_DRAFTS = Object.freeze([
   { ago: 75, report: { type: 'price', zoneId: 'z-entrance', productId: 'nectarine', issue: 'wrong_price' } },
 ]);
 
+/** What the demo history keeps clear of, so no sample is a repeat of an older report. */
+export const SAMPLE_FIELDS = Object.freeze(SAMPLE_DRAFTS.map((d) => d.report));
+
 const nextId = (reports) => {
   let max = 0;
   for (const r of reports) {
