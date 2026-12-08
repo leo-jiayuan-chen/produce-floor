@@ -4,7 +4,7 @@
 
 import { createDemoStore } from '../src/domain/seed.js';
 import { actingStaffId, decideBatch, decideReport } from '../src/forge/ops.js';
-import { sampleReports } from '../src/forge/samples.js';
+import { SAMPLE_FIELDS, sampleReports } from '../src/forge/samples.js';
 import { floorView } from '../src/forge/views.js';
 
 const at = new URLSearchParams(globalThis.location?.search ?? '').get('at');
@@ -14,7 +14,7 @@ let ledgerSeq = 9000;
 
 function fresh() {
   const now = clock();
-  const data = createDemoStore({ now });
+  const data = createDemoStore({ now, liveSamples: SAMPLE_FIELDS });
   return { ...data, reports: [...data.reports, ...sampleReports(data, now)], config: {} };
 }
 
