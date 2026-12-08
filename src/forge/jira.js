@@ -131,13 +131,36 @@ export function assignIssue(key, accountId) {
   return call('Assign issue', route`/rest/api/3/issue/${key}/assignee`, { method: 'PUT', body: { accountId } });
 }
 
-/** Move the issue to the first transition that lands in a Done status. */
+/**
+ * Move the issue to a Done status. Some service project workflows have no
+ * direct way there from the first status (To Do -> In Progress -> Done), so
+ * it takes up to three steps through in-progress statuses. Returns the Done
+ * status name, or null if the workflow offers no way to it.
+ */
 export async function closeIssue(key) {
-  const out = await call('List transitions', route`/rest/api/3/issue/${key}/transitions`);
-  const t = (out?.transitions ?? []).find((x) => x.to?.statusCategory?.key === 'done');
-  if (!t) return null;
-  await call('Close issue', route`/rest/api/3/issue/${key}/transitions`, { method: 'POST', body: { transition: { id: t.id } } });
-  return t.to.name;
+  const visited = new Set();
+  for (let step = 0; step < 3; step++) {
+    const out = await call('List transitions', route`/rest/api/3/issue/${key}/transitions`);
+    const list = out?.transitions ?? [];
+    const done = list.find((x) => x.to?.statusCategory?.key === 'done');
+    const next = done ?? list.find((x) => x.to?.statusCategory?.key === 'indeterminate' && !visited.has(x.to?.name));
+    if (!next) return null;
+    visited.add(next.to?.name);
+    await transition(key, next.id, Boolean(done));
+    if (done) return done.to.name;
+  }
+  return null;
+}
+
+/** Run one transition; a Done transition whose screen wants a resolution gets "Done". */
+async function transition(key, id, closing) {
+  const path = route`/rest/api/3/issue/${key}/transitions`;
+  try {
+    await call('Close issue', path, { method: 'POST', body: { transition: { id } } });
+  } catch (e) {
+    if (!closing || !(e instanceof JiraError) || e.status !== 400) throw e;
+    await call('Close issue', path, { method: 'POST', body: { transition: { id }, fields: { resolution: { name: 'Done' } } } });
+  }
 }
 
 const MAX_PAGES = 20;

@@ -13,7 +13,11 @@ async function syncToJira(issueKey, { label, byName, via, ledgerEntry, close }) 
   try {
     await addComment(issueKey, decisionComment({ label, byName, via, ledgerEntry }));
     sync.comment = true;
-    if (close) sync.closedAs = await closeIssue(issueKey);
+    if (close) {
+      sync.closedAs = await closeIssue(issueKey);
+      // Say so rather than leave the request open in the queue without a word.
+      if (!sync.closedAs) sync.error = "its workflow has no way to a Done status, so it is still open in Jira";
+    }
   } catch (e) {
     sync.error = e.message;
     console.warn(`Jira update for ${issueKey} failed: ${e.message}`);

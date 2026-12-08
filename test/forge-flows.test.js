@@ -328,3 +328,32 @@ test('batch decisions take one shared lock and write the stock back', T, async (
   const after = await storage.loadState();
   assert.ok(!after.batches.some((b) => b.batchId === whole[0].batchId || b.batchId === whole[1].batchId));
 });
+
+test('a workflow with no direct way to Done is closed in steps; one with no way at all says so', T, async () => {
+  await setUp();
+  await raised('PF-20', HAZARD);
+  const issue = issueOf('PF-20');
+  // To Do -> In Progress -> Done, as in the facilities template.
+  const todo = { name: 'To Do', statusCategory: { key: 'new' } };
+  const doing = { name: 'In Progress', statusCategory: { key: 'indeterminate' } };
+  const done = { name: 'Done', statusCategory: { key: 'done' } };
+  fakes.jira.override = ({ method, url, body }) => {
+    if (url.pathname !== '/rest/api/3/issue/PF-20/transitions') return null;
+    const now = issue.fields.status.name;
+    const offered = now === 'In Progress' ? [{ id: '31', to: done }] : now === 'Done' ? [] : [{ id: '11', to: doing }, { id: '21', to: { name: 'Pending', statusCategory: { key: 'indeterminate' } } }];
+    if (method === 'GET') return { status: 200, body: { transitions: offered } };
+    const t = offered.find((x) => x.id === body.transition.id);
+    issue.fields.status = { name: t.to.name, statusCategory: t.to.statusCategory };
+    return { status: 204, body: null };
+  };
+  issue.fields.status = todo;
+  const out = await applyReportDecision({ ref: 'PF-20' });
+  assert.equal(out.sync.closedAs, 'Done');
+  assert.equal(issue.fields.status.name, 'Done');
+
+  await raised('PF-21', HAZARD);
+  fakes.jira.override = ({ method, url }) => (url.pathname === '/rest/api/3/issue/PF-21/transitions' && method === 'GET' ? { status: 200, body: { transitions: [] } } : null);
+  const stuck = await applyReportDecision({ ref: 'PF-21' });
+  assert.equal(stuck.report.status, 'done');
+  assert.match(stuck.sync.error, /no way to a Done status/);
+});
