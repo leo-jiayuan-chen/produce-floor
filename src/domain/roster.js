@@ -138,6 +138,42 @@ export function nextShiftStart({ staff, shifts, now, timeZone }) {
 }
 
 /**
+ * Add working minutes: the clock runs only while somebody is rostered on and
+ * stops while the store is unstaffed. Also says when it first stopped and
+ * when it started again (null if it never stopped). With nobody rostered at
+ * all the minutes are added straight.
+ * @param {{staff?: StaffMember[], shifts: Shift[], from: Date|string|number, minutes: number, timeZone: string}} args
+ * @returns {{dueAt: Date, pausedAt: Date|null, resumedAt: Date|null, leftAtPause: number|null}}
+ */
+export function addStaffedMinutes({ staff, shifts, from, minutes, timeZone }) {
+  let t = toDate(from).getTime();
+  let left = minutes * 60_000;
+  /** @type {Date|null} */ let pausedAt = null;
+  /** @type {Date|null} */ let resumedAt = null;
+  let leftAtPause = null;
+  for (let i = 0; i < 200 && left > 0; i++) {
+    const at = new Date(t);
+    const on = onShift({ staff: staff ?? [], shifts, now: at, timeZone });
+    if (on.length === 0) {
+      const next = nextShiftStart({ staff, shifts, now: at, timeZone });
+      if (!next) break;
+      if (pausedAt === null) {
+        pausedAt = at;
+        resumedAt = next;
+        leftAtPause = left / 60_000;
+      }
+      t = next.getTime();
+      continue;
+    }
+    const end = Math.max(...on.map((e) => shiftEndsAt(e.shift, at, timeZone).getTime()));
+    const step = Math.min(left, end - t);
+    t += step;
+    left -= step;
+  }
+  return { dueAt: new Date(t + left), pausedAt, resumedAt, leftAtPause };
+}
+
+/**
  * Validate staff and shifts against each other and the zones.
  * @param {StaffMember[]} staff
  * @param {Shift[]} shifts

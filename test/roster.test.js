@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addStaffedMinutes,
   coveredZoneIds,
   crossesMidnight,
   isShiftActive,
@@ -124,4 +125,26 @@ test('validateRoster', () => {
   ]) {
     assert.ok(errors.includes(expected), `missing error: ${expected}\n${errors.join('\n')}`);
   }
+});
+
+test('working minutes run only while somebody is on, across people leaving one after another and short gaps', () => {
+  const at = (local) => new Date(`${local}:00+11:00`).toISOString();
+  const people = [{ id: 'A' }, { id: 'B' }, { id: 'C' }].map((p) => ({ ...p, name: p.id, role: 'team', zoneIds: [] }));
+  const morning = { id: 'c', staffId: 'C', weekday: 3, start: '06:00', end: '14:30' };
+  // A leaves 21:45, B stays to 22:00, nobody until 06:00: 30 of 60 minutes run tonight, 30 tomorrow.
+  const evening = [{ id: 'a', staffId: 'A', weekday: 2, start: '13:30', end: '21:45' }, { id: 'b', staffId: 'B', weekday: 2, start: '14:00', end: '22:00' }, morning];
+  const one = addStaffedMinutes({ staff: people, shifts: evening, from: at('2026-12-15T21:30'), minutes: 60, timeZone: 'Australia/Sydney' });
+  assert.equal(one.dueAt.toISOString(), at('2026-12-16T06:30'));
+  assert.equal(one.pausedAt.toISOString(), at('2026-12-15T22:00'));
+  assert.equal(one.leftAtPause, 30);
+  // A gap of five minutes between two people, then the night: 15 + 10 tonight, 35 tomorrow.
+  const gappy = [{ id: 'a', staffId: 'A', weekday: 2, start: '13:30', end: '21:45' }, { id: 'b', staffId: 'B', weekday: 2, start: '21:50', end: '22:00' }, morning];
+  const two = addStaffedMinutes({ staff: people, shifts: gappy, from: at('2026-12-15T21:30'), minutes: 60, timeZone: 'Australia/Sydney' });
+  assert.equal(two.dueAt.toISOString(), at('2026-12-16T06:35'));
+  assert.equal(two.resumedAt.toISOString(), at('2026-12-15T21:50'));
+  // Fully staffed: plain minutes, no pause. Nobody rostered at all: plain minutes too.
+  const day = addStaffedMinutes({ staff: people, shifts: evening, from: at('2026-12-15T15:00'), minutes: 60, timeZone: 'Australia/Sydney' });
+  assert.equal(day.dueAt.toISOString(), at('2026-12-15T16:00'));
+  assert.equal(day.pausedAt, null);
+  assert.equal(addStaffedMinutes({ staff: people, shifts: [], from: at('2026-12-15T23:00'), minutes: 30, timeZone: 'Australia/Sydney' }).dueAt.toISOString(), at('2026-12-15T23:30'));
 });
