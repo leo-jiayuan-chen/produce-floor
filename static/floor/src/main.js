@@ -40,7 +40,7 @@ const AVATAR = ['#6E5DC6', '#0C66E4', '#1F845A', '#227D9B', '#943D73', '#A54800'
 /* ---------- state ---------- */
 let D = null;            // adapted floor payload
 let ME = { staffId: null };
-const UI = { selected: null, busy: false, rovo: false, setupOpen: false, projects: null, resetArmed: false, error: null };
+const UI = { view: 'status', selected: null, busy: false, rovo: false, setupOpen: false, projects: null, resetArmed: false, error: null };
 
 function adapt(f) {
   const staff = Object.fromEntries(Object.entries(f.staff).map(([id, s], k) => [id, { ...s, color: AVATAR[k % AVATAR.length] }]));
@@ -101,6 +101,27 @@ function reasonNote(r) {
   if (r.reason === 'slow_seller') return `${r.daysToSell} days of stock · ${plural(r.daysRemaining, 'day')} left`;
   if (r.reason === 'expired') return 'Past shelf life';
   return r.daysRemaining === 0 ? 'Last day on shelf' : `${plural(r.daysRemaining, 'day')} left`;
+}
+
+/* ---------- map colours: status or money at risk ---------- */
+const HEAT = ['#FFF1C9', '#FFD480', '#FBA54A', '#EC6A3A', '#D2412F'];
+const HEAT_ZERO = { plate: '#EEF1F4', line: '#B3B9C4', kick: '#8590A2' };
+const mix = (a, b, t) => {
+  const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
+  const c = [16, 8, 0].map((sh) => Math.round(((x >> sh) & 255) + (((y >> sh) & 255) - ((x >> sh) & 255)) * t));
+  return '#' + ((1 << 24) | (c[0] << 16) | (c[1] << 8) | c[2]).toString(16).slice(1);
+};
+const heatMax = () => Math.max(0, ...D.zones.map((z) => z.cents));
+function heatColor(cents) {
+  const t = Math.min(1, cents / Math.max(1, heatMax())) * (HEAT.length - 1), k = Math.min(HEAT.length - 2, Math.floor(t));
+  return mix(HEAT[k], HEAT[k + 1], t - k);
+}
+/** Plate, outline and kick-band colours for a zone in the current view. */
+function zoneLook(z) {
+  if (UI.view !== 'heat') return { ...STATE[z.risk], hatch: z.risk === 'p1', bold: z.risk === 'p1' };
+  if (!z.cents) return HEAT_ZERO;
+  const c = heatColor(z.cents);
+  return { plate: c, line: mix(c, '#5C1A10', 0.38), kick: mix(c, '#5C1A10', 0.22) };
 }
 
 /* ---------- backend ---------- */
@@ -173,10 +194,11 @@ function renderHeader() {
   const longest = Math.max(0, ...over.map((i) => i.due.late));
   $('#kpis').innerHTML = `
     <div class="kpi kpi-risk"><span class="kpi-l">At risk today</span><span class="kpi-v">${D.kpis.atRisk.text}</span>
-      <span class="kpi-s"><span>Damaged <b>${money(damaged)}</b></span><span>Lost sales <b>${money(lost)}</b></span><span>Markdown <b>${money(md)}</b></span></span></div>
+      <span class="kpi-split" aria-hidden="true">${[['dmg', damaged], ['lost', lost], ['md', md]].map(([k, v]) => (v ? `<i class="sp-${k}" style="flex-grow:${v}"></i>` : '')).join('')}</span>
+      <span class="kpi-s"><span><i class="sp-dmg"></i>Damaged <b>${money(damaged)}</b></span><span><i class="sp-lost"></i>Lost sales <b>${money(lost)}</b></span><span><i class="sp-md"></i>Markdown <b>${money(md)}</b></span></span></div>
     <div class="kpi"><span class="kpi-l">Open items</span><span class="kpi-v">${D.kpis.open}</span>
       <span class="kpi-s">${[1, 2, 3].filter((n) => count(n)).map((n) => priBadge(n, ' ' + count(n))).join(' ')}</span></div>
-    <div class="kpi kpi-over"><span class="kpi-l">Overdue</span><span class="kpi-v">${icon('i-clock')}${D.kpis.overdue}</span><span class="kpi-s">${over.length ? `<span>Longest <b>${longest} min</b></span>` : ''}</span></div>`;
+    <div class="kpi kpi-over${over.length ? ' is-over' : ''}"><span class="kpi-l">Overdue</span><span class="kpi-v">${icon('i-clock')}${D.kpis.overdue}</span><span class="kpi-s">${over.length ? `<span>Longest <b>${longest} min</b></span>` : ''}</span></div>`;
 }
 
 function renderAlerts() {
@@ -295,13 +317,14 @@ function renderPanel(id) {
   const batches = D.markdown.filter((m) => m.zone === id);
   const ask = UI.rovo ? `<button type="button" class="btn" data-act="askZone">${icon('i-chat')}Ask ${esc(APP_NAME)}</button>` : '';
   const queue = D.project ? '<button type="button" class="btn btn-primary" data-act="queue">Open in queue</button>' : '';
+  const total = D.kpis.atRisk.cents, share = total ? Math.round((100 * z.cents) / total) : 0;
   $('#panel').innerHTML = `
     <div class="pn-head st-${z.risk}">
       <div><div class="pn-code">${esc(z.code)} · ${esc(z.fixtureName)}</div><h2>${esc(z.name)}</h2></div>
       ${stateTag(z.risk)}
     </div>
     <div class="pn-stats">
-      <div><span>At risk</span><b>${money(z.cents)}</b></div>
+      <div class="pn-risk"><span>At risk</span><b>${money(z.cents)}</b>${z.cents ? `<span class="pn-share"><i><i style="width:${share}%"></i></i><em>${share}% of floor</em></span>` : ''}</div>
       <div><span>Open</span><b>${z.open}</b></div>
       <div class="${z.overdue ? 'is-over' : ''}"><span>Overdue</span><b>${z.overdue ? icon('i-clock') : ''}${z.overdue}</b></div>
     </div>
@@ -415,11 +438,22 @@ const MapView = (() => {
   const emptyTray = (x, y, w, d, z) =>
     poly(top(x, y, w, d, z + 0.01), 'fill="#5E6C84" fill-opacity=".22" stroke="#44546F" stroke-width="1.3" stroke-dasharray="4 3"');
 
-  function fruit(pid, x, y, z, r) {
+  // Each piece picks one of three tones, the same one on every render.
+  const TONE = ['', '', '-l', '-d', '', '-d', '-l'];
+  const tone = (i, j, L = 0) => TONE[((((i + 1) * 73856093) ^ ((j + 1) * 19349663) ^ ((L + 1) * 83492791)) >>> 0) % TONE.length];
+  function fruit(pid, x, y, z, r, v = '') {
     const p = PRODUCT(pid), [px, py] = P(x, y, z + r * 0.75);
     if (p.shape === 'long')
-      return `<ellipse cx="${n1(px)}" cy="${n1(py)}" rx="${n1(r * S * 1.9)}" ry="${n1(r * S * 0.8)}" transform="rotate(30 ${n1(px)} ${n1(py)})" fill="url(#${gid(pid)})"/>`;
-    return `<circle cx="${n1(px)}" cy="${n1(py)}" r="${n1(r * S)}" fill="url(#${gid(pid)})"/>`;
+      return `<ellipse cx="${n1(px)}" cy="${n1(py)}" rx="${n1(r * S * 1.9)}" ry="${n1(r * S * 0.8)}" transform="rotate(30 ${n1(px)} ${n1(py)})" fill="url(#${gid(pid)}${v})"/>`;
+    return `<circle cx="${n1(px)}" cy="${n1(py)}" r="${n1(r * S)}" fill="url(#${gid(pid)}${v})"/>`;
+  }
+  const seg = (a, b, attr) => `<line x1="${n1(a[0])}" y1="${n1(a[1])}" x2="${n1(b[0])}" y2="${n1(b[1])}" ${attr}/>`;
+  /** Shelf-edge price ticket on a front face, centred on cx. */
+  function ticket(pid, cx, Y, zTop, tw = 0.5) {
+    const x = cx - tw / 2;
+    return poly(front(x, Y, tw, zTop - 0.2, zTop), 'fill="#FFFFFF" stroke="rgba(9,30,66,.4)" stroke-width=".6"') +
+      poly(front(x + 0.04, Y, 0.11, zTop - 0.16, zTop - 0.04), `fill="${PRODUCT(pid).color}"`) +
+      poly(front(x + 0.19, Y, tw - 0.24, zTop - 0.12, zTop - 0.07), 'fill="#172B4D"');
   }
   function pile(pid, x, y, w, d, z, layers = 2) {
     const p = PRODUCT(pid), r = p.r || 0.15, long = p.shape === 'long';
@@ -429,7 +463,7 @@ const MapView = (() => {
       if (ww < r * 2 || dd < r * 2) break;
       const nx = Math.max(1, Math.floor(ww / (long ? r * 3.9 : r * 2.02))), ny = Math.max(1, Math.floor(dd / (r * 2.02)));
       const gx = ww / nx, gy = dd / ny;
-      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) s += fruit(pid, x + ins + gx * (i + 0.5), y + ins + gy * (j + 0.5), zz, r);
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) s += fruit(pid, x + ins + gx * (i + 0.5), y + ins + gy * (j + 0.5), zz, r, tone(i, j, L));
     }
     return s;
   }
@@ -460,10 +494,16 @@ const MapView = (() => {
   function table(z, st) {
     const [x, y, w, d] = z.fixture.at, h = z.fixture.h, n = z.stock.length, sw = w / Math.max(1, n);
     let s = box(x, y, w, d, 0, h, TIMBER);
-    for (let k = 1; k < n; k++) s += `<line x1="${n1(P(x + k * sw, y + d, 0.16)[0])}" y1="${n1(P(x + k * sw, y + d, 0.16)[1])}" x2="${n1(P(x + k * sw, y + d, h)[0])}" y2="${n1(P(x + k * sw, y + d, h)[1])}" stroke="rgba(70,45,15,.35)" stroke-width="1"/>`;
+    const SLAT = 'stroke="rgba(70,45,15,.2)" stroke-width="1"';
+    for (const f of [0.36, 0.68]) {
+      const zs = 0.16 + (h - 0.16) * f;
+      s += seg(P(x, y + d, zs), P(x + w, y + d, zs), SLAT) + seg(P(x + w, y, zs), P(x + w, y + d, zs), SLAT);
+    }
+    for (let k = 1; k < n; k++) s += seg(P(x + k * sw, y + d, 0.16), P(x + k * sw, y + d, h), 'stroke="rgba(70,45,15,.35)" stroke-width="1"');
     s += band(x, y, w, d, 0, 0.16, st.kick);
     s += poly(top(x + 0.06, y + 0.06, w - 0.12, d - 0.12, h + 0.004), 'fill="#9C7E55"');
     z.stock.forEach((pid, k) => { s += fillSegment(z, pid, x + k * sw + 0.08, y + 0.1, sw - 0.16, d - 0.2, h); });
+    z.stock.forEach((pid, k) => { s += ticket(pid, x + (k + 0.5) * sw, y + d + 0.004, h - 0.07, Math.min(0.5, sw - 0.2)); });
     return s;
   }
   function punnetChiller(z, st) {
@@ -473,6 +513,7 @@ const MapView = (() => {
     s += poly(front(x + 0.1, y + d, w - 0.2, 0.3, 0.42), 'fill="#B3B9C4"');
     s += poly(top(x + 0.08, y + 0.08, w - 0.16, d - 0.16, h + 0.004), 'fill="#CFE1F3"');
     z.stock.forEach((pid, k) => { s += fillSegment(z, pid, x + k * sw + 0.1, y + 0.14, sw - 0.18, d - 0.28, h); });
+    z.stock.forEach((pid, k) => { s += ticket(pid, x + (k + 0.5) * sw, y + d + 0.004, h - 0.08, Math.min(0.5, sw - 0.2)); });
     return s;
   }
   function bins(z, st) {
@@ -484,9 +525,11 @@ const MapView = (() => {
       const pid = z.stock.length ? z.stock[k++ % z.stock.length] : null, bx = x + c * bw + g, by = y + r * bd + g, ww = bw - 2 * g, dd = bd - 2 * g;
       s += box(bx, by, ww, dd, 0.14, h - 0.14, BIN);
       s += poly(top(bx + 0.06, by + 0.06, ww - 0.12, dd - 0.12, h + 0.002), 'fill="#1D2125"');
+      s += seg(P(bx, by + dd, h), P(bx + ww, by + dd, h), 'stroke="#8C9BB5" stroke-width="1.2"') + seg(P(bx + ww, by, h), P(bx + ww, by + dd, h), 'stroke="#6B7A94" stroke-width="1.2"');
       if (!pid) continue;
       s += hasGap(z.id, pid) ? emptyTray(bx + 0.08, by + 0.08, ww - 0.16, dd - 0.16, h - 0.1)
         : pile(pid, bx + 0.08, by + 0.08, ww - 0.16, dd - 0.16, h - 0.14, 2);
+      if (r === rows - 1) s += ticket(pid, bx + ww / 2, by + dd + 0.004, h - 0.12);
     }
     return s;
   }
@@ -504,7 +547,7 @@ const MapView = (() => {
     const r = p.r || 0.13, n = Math.max(1, Math.floor(w / (r * 1.75))), gw = w / n;
     for (let row = 0; row < 2; row++) for (let i = 0; i < n; i++) {
       const [cx, cy] = P(x + gw * (i + 0.5) + row * gw * 0.3, Y - 0.28 + row * 0.26, zl + r * (row ? 0.9 : 1.3));
-      s += `<circle cx="${n1(cx)}" cy="${n1(cy)}" r="${n1(r * S * 0.95)}" fill="url(#${gid(pid)})"/>`;
+      s += `<circle cx="${n1(cx)}" cy="${n1(cy)}" r="${n1(r * S * 0.95)}" fill="url(#${gid(pid)}${tone(i, row)})"/>`;
     }
     return s;
   }
@@ -516,12 +559,15 @@ const MapView = (() => {
     for (let l = 0; l < levels.length; l++) {
       const zl = levels[l];
       s += poly([P(x, F, zl), P(x + w, F, zl), P(x + w, F + 0.12, zl - 0.03), P(x, F + 0.12, zl - 0.03)], 'fill="#C7D1DB"');
-      if (!z.stock.length) continue;
-      for (let b = 0; b < bays; b++) {
+      for (let b = 0; b < bays && z.stock.length; b++) {
         const pid = z.stock[(b * 2 + (l < 2 ? 1 : 0)) % z.stock.length], bx = x + b * bw + 0.08, bww = bw - 0.16;
         if (hasGap(z.id, pid)) s += poly(front(bx, F - 0.02, bww, zl + 0.03, zl + 0.3), 'fill="none" stroke="#B3B9C4" stroke-width="1.2" stroke-dasharray="4 3"');
         else s += shelfItems(pid, bx, F - 0.02, bww, zl);
       }
+      // Price rail on the shelf edge, one ticket per facing.
+      s += poly(front(x, F + 0.12, w, zl - 0.11, zl - 0.03), 'fill="#F7F8F9" stroke="rgba(9,30,66,.18)" stroke-width=".5"');
+      for (let b = 0; b < bays && z.stock.length; b++) for (const u of [0.28, 0.72])
+        s += poly(front(x + (b + u) * bw - 0.16, F + 0.12, 0.32, zl - 0.1, zl - 0.04), 'fill="#FFE380"');
     }
     for (let b = 1; b < bays; b++) {
       const a = P(x + b * bw, F, 0.42), c = P(x + b * bw, F, h - 0.36);
@@ -560,10 +606,18 @@ const MapView = (() => {
   function room() {
     const { w: W, d: Dp, wallH: H } = fl, t = 0.18;
     let s = poly(front(0, Dp, W, -SLAB, 0), 'fill="#CDD2D9"') + poly(side(W, 0, Dp, -SLAB, 0), 'fill="#B3B9C4"');
-    s += poly(top(0, 0, W, Dp, 0), 'fill="#F4F5F7"');
-    for (let i = 1; i < W; i++) { const a = P(i, 0), b = P(i, Dp); s += `<line x1="${n1(a[0])}" y1="${n1(a[1])}" x2="${n1(b[0])}" y2="${n1(b[1])}" stroke="rgba(9,30,66,.06)"/>`; }
-    for (let j = 1; j < Dp; j++) { const a = P(0, j), b = P(W, j); s += `<line x1="${n1(a[0])}" y1="${n1(a[1])}" x2="${n1(b[0])}" y2="${n1(b[1])}" stroke="rgba(9,30,66,.06)"/>`; }
+    s += poly(top(0, 0, W, Dp, 0), 'fill="#F6F7F9"');
+    // Checker floor tiles, one metre each.
+    let tiles = '';
+    for (let j = 0; j < Dp; j++) for (let i = (j % 2 ? 0 : 1); i < W; i += 2) {
+      const q = top(i, j, Math.min(1, W - i), Math.min(1, Dp - j), 0);
+      tiles += `M${pts(q).replace(/ /g, 'L')}Z`;
+    }
+    s += `<path d="${tiles}" fill="#EBEEF2"/>`;
+    s += poly(top(0, 0, W, Dp, 0), 'fill="url(#floorLight)"');
     s += poly(front(0, 0, W, 0, H), 'fill="url(#wallA)"') + poly(side(0, 0, Dp, 0, H), 'fill="url(#wallB)"');
+    s += poly(front(0, 0, W, H - 0.62, H - 0.4), 'fill="#1F845A"') + poly(side(0, 0, Dp, H - 0.62, H - 0.4), 'fill="#19704C"');
+    s += poly(front(0, 0, W, 0, 0.14), 'fill="#B3B9C4"') + poly(side(0, 0, Dp, 0, 0.14), 'fill="#A5ADBA"');
     s += poly([P(-t, -t, H), P(W, -t, H), P(W, 0, H), P(0, 0, H), P(0, Dp, H), P(-t, Dp, H)], 'fill="#C1C7D0"');
     s += poly(side(W, -t, t, 0, H), 'fill="#A5ADBA"') + poly(front(-t, Dp, t, 0, H), 'fill="#B3B9C4"');
     const [e0, e1] = fl.entrance;
@@ -573,11 +627,11 @@ const MapView = (() => {
     return s;
   }
   function plate(z) {
-    const [x, y, w, d] = z.plate, st = STATE[z.risk], q = top(x, y, w, d, 0.006);
+    const [x, y, w, d] = z.plate, st = zoneLook(z), q = top(x, y, w, d, 0.006);
     // Keyboard and screen readers use the pin buttons; the plate is for the mouse.
     return `<g class="plate" data-zone="${esc(z.id)}">` +
-      poly(q, `class="pl" fill="${st.plate}" stroke="${st.line}" stroke-width="${z.risk === 'p1' ? 2.5 : 1.5}"`) +
-      (z.risk === 'p1' ? poly(q, 'fill="url(#hatch)" pointer-events="none"') : '') + '</g>';
+      poly(q, `class="pl" fill="${st.plate}" fill-opacity="${UI.view === 'heat' ? 0.9 : 1}" stroke="${st.line}" stroke-width="${st.bold ? 2.5 : 1.5}"`) +
+      (st.hatch ? poly(q, 'fill="url(#hatch)" pointer-events="none"') : '') + '</g>';
   }
   function shadow(z) {
     const [x, y, w, d] = z.fixture.at;
@@ -605,11 +659,12 @@ const MapView = (() => {
   }
   function defs() {
     const grads = Object.entries(D.products).map(([id, p]) =>
-      `<radialGradient id="${gid(id)}" cx=".36" cy=".3" r=".78"><stop offset="0" stop-color="${shade(p.color, 0.38)}"/><stop offset=".55" stop-color="${p.color}"/><stop offset="1" stop-color="${shade(p.color, -0.32)}"/></radialGradient>`).join('');
+      [['', 0], ['-l', 0.14], ['-d', -0.13]].map(([v, k]) => { const c = k ? shade(p.color, k) : p.color; return `<radialGradient id="${gid(id)}${v}" cx=".36" cy=".3" r=".78"><stop offset="0" stop-color="${shade(c, 0.4)}"/><stop offset=".55" stop-color="${c}"/><stop offset="1" stop-color="${shade(c, -0.34)}"/></radialGradient>`; }).join('')).join('');
     return `<defs>${grads}
       <linearGradient id="interior" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1D2125"/><stop offset="1" stop-color="#38414A"/></linearGradient>
       <linearGradient id="wallA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E9ECF0"/><stop offset="1" stop-color="#DDE1E6"/></linearGradient>
       <linearGradient id="wallB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#DCDFE4"/><stop offset="1" stop-color="#CED3DA"/></linearGradient>
+      <linearGradient id="floorLight" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#091E42" stop-opacity=".05"/></linearGradient>
       <pattern id="hatch" patternUnits="userSpaceOnUse" width="12" height="12" patternTransform="rotate(30)"><rect width="5" height="12" fill="#C9372C" fill-opacity=".32"/></pattern>
       <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="4"/></filter></defs>`;
   }
@@ -625,7 +680,7 @@ const MapView = (() => {
     s += D.zones.map(plate).join('');
     s += hazards.map(puddle).join('');
     s += D.zones.map(shadow).join('');
-    const solids = D.zones.map((z) => ({ key: z.fixture.at[0] + z.fixture.at[1], svg: `<g class="fx" data-zone="${esc(z.id)}">${(FIXTURE[z.fixture.kind] ?? table)(z, STATE[z.risk])}</g>` }))
+    const solids = D.zones.map((z) => ({ key: z.fixture.at[0] + z.fixture.at[1], svg: `<g class="fx" data-zone="${esc(z.id)}">${(FIXTURE[z.fixture.kind] ?? table)(z, zoneLook(z))}</g>` }))
       .concat(hazards.map((i) => ({ key: i.spot[0] + i.spot[1], svg: `<g class="fx" data-zone="${esc(i.zone)}">${wetSign(i)}</g>` })))
       .sort((a, b) => a.key - b.key);
     s += solids.map((o) => o.svg).join('');
@@ -646,7 +701,10 @@ const MapView = (() => {
   function highlight(svg, id) {
     svg.querySelectorAll('[data-zone]').forEach((g) => g.classList.toggle('sel', g.dataset.zone === id));
   }
-  return { render, highlight };
+  function hover(svg, id) {
+    svg.querySelectorAll('[data-zone]').forEach((g) => g.classList.toggle('hov', g.dataset.zone === id));
+  }
+  return { render, highlight, hover };
 })();
 
 /* ---------- pins over the map ---------- */
@@ -664,15 +722,34 @@ const Pins = (() => {
     }
     const z = ZONE(a.zone), st = STATE[z.risk];
     const label = `${z.name}: ${z.open} open, ${z.overdue} overdue, ${money(z.cents)} at risk`;
+    if (UI.view === 'heat') {
+      return `<button type="button" class="pin pin-heat${z.cents ? '' : ' is-zero'}" data-zone="${esc(a.zone)}" data-i="${idx}" aria-label="${esc(label)}">` +
+        `<i class="pin-sw" style="background:${zoneLook(z).plate};box-shadow:inset 0 0 0 1.5px ${zoneLook(z).line}"></i><span class="pin-l">${esc(z.pin)}</span>` +
+        (z.cents ? `<b class="pin-m">${money(z.cents)}</b>` : '') + '</button>';
+    }
     return `<button type="button" class="pin st-${z.risk}" data-zone="${esc(a.zone)}" data-i="${idx}" aria-label="${esc(label)}">` +
       `<span class="pin-n">${icon(st.icon)}${z.open || ''}</span><span class="pin-l">${esc(z.pin)}</span>` +
       (z.cents ? `<span class="pin-a">${money(z.cents)}</span>` : '') +
       (z.overdue ? `<span class="pin-o">${icon('i-clock')}${z.overdue}</span>` : '') + '</button>';
   }
+  // Pins drop in the first time they appear and pop when a zone gains a report.
+  let seen = null;
   function mount(hostEl, stageEl, list) {
     host = hostEl; stage = stageEl; anchors = list;
     host.innerHTML = '<svg class="stems"></svg>' + anchors.map(pinHTML).join('');
+    const now = new Map(anchors.map((a) => [a.item ?? a.zone, a.kind === 'hazard' ? 1 : ZONE(a.zone).open]));
+    host.querySelectorAll('.pin').forEach((el, k) => {
+      const a = anchors[+el.dataset.i], key = a.item ?? a.zone;
+      if (!seen) { el.classList.add('drop'); el.style.animationDelay = `${60 + k * 45}ms`; }
+      else if (!seen.has(key)) el.classList.add('drop');
+      else if (now.get(key) > seen.get(key)) el.classList.add('bump');
+    });
+    host.classList.toggle('first', !seen);
+    seen = now;
     layout();
+  }
+  function hover(id) {
+    host?.querySelectorAll('.pin').forEach((p) => p.classList.toggle('hov', p.dataset.zone === id));
   }
   function layout() {
     if (!host) return;
@@ -694,7 +771,7 @@ const Pins = (() => {
       placed.push(best.r);
       el.style.left = best.cx + 'px';
       el.style.top = (ay - best.lift) + 'px';
-      const col = el.classList.contains('pin-hz') ? '#C9372C' : STATE[ZONE(el.dataset.zone).risk].line;
+      const col = el.classList.contains('pin-hz') ? '#C9372C' : zoneLook(ZONE(el.dataset.zone)).line;
       stems.push(`<line x1="${ax}" y1="${ay}" x2="${best.cx}" y2="${ay - best.lift}" stroke="${col}" stroke-width="2"/><circle cx="${ax}" cy="${ay}" r="4" fill="${col}" stroke="#fff" stroke-width="2"/>`);
     }
     const sv = host.querySelector('.stems');
@@ -708,7 +785,7 @@ const Pins = (() => {
     const l = Math.min(...pins.map((p) => p.offsetLeft - p.offsetWidth / 2)), r = Math.max(...pins.map((p) => p.offsetLeft + p.offsetWidth / 2));
     sc.scrollLeft = r - l > sc.clientWidth - 16 ? l - 8 : (l + r) / 2 - sc.clientWidth / 2;
   }
-  return { mount, layout, highlight, center };
+  return { mount, layout, highlight, center, hover };
 })();
 
 /* ---------- boot ---------- */
@@ -725,6 +802,14 @@ function select(id, opts = {}) {
   if (opts.reveal) { Pins.center(id); $('#stage').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
 }
 function renderLegend() {
+  $('#viewTog').innerHTML = [['status', 'Status'], ['heat', 'Money at risk']].map(([k, label]) =>
+    `<button type="button" data-act="view" data-view="${k}" aria-pressed="${UI.view === k}">${label}</button>`).join('');
+  $('#legend').classList.toggle('is-heat', UI.view === 'heat');
+  if (UI.view === 'heat') {
+    $('#legend').innerHTML = `<b>At risk now</b><span class="lg-scale">${money(0)}<i style="background:linear-gradient(90deg,${HEAT.join(',')})"></i>${money(heatMax())}</span>` +
+      '<span class="lg-zero"><i></i>Nothing at risk</span>';
+    return;
+  }
   $('#legend').innerHTML = ['ok', 'p3', 'p2', 'p1'].map((k) => `<span class="lg-${k}">${icon(STATE[k].icon)}${STATE[k].label}</span>`).join('') +
     `<span class="lg-over"><b>${icon('i-clock')}</b>Overdue</span>`;
 }
@@ -738,11 +823,35 @@ function renderAll() {
   renderMarkdown();
   renderShrink();
   renderHandover();
-  const anchors = MapView.render($('#map'));
-  Pins.mount($('#pins'), $('#stage'), anchors);
+  renderMap();
   if (!UI.selected || !D.zoneById[UI.selected]) UI.selected = defaultZone();
   select(UI.selected);
 }
+function renderMap() {
+  Pins.mount($('#pins'), $('#stage'), MapView.render($('#map')));
+}
+function setView(view) {
+  if (UI.view === view) return;
+  UI.view = view;
+  renderLegend();
+  renderMap();
+  MapView.highlight($('#map'), UI.selected);
+  Pins.highlight(UI.selected);
+  $('#stage').classList.remove('swap');
+  void $('#stage').offsetWidth;
+  $('#stage').classList.add('swap');
+  $(`#viewTog [data-view="${view}"]`)?.focus();
+}
+// Pointing at a fixture, its floor plate or its pin lights up all three.
+let hovered = null;
+function setHover(id) {
+  if (hovered === id) return;
+  hovered = id;
+  MapView.hover($('#map'), id);
+  Pins.hover(id);
+}
+$('#stage').addEventListener('pointerover', (e) => setHover(e.target.closest('[data-zone]')?.dataset.zone ?? null));
+$('#stage').addEventListener('pointerleave', () => setHover(null));
 
 function openRovo(prompt) {
   rovo.open({ type: 'forge', agentKey: AGENT_KEY, agentName: APP_NAME, prompt }).catch((e) => {
@@ -757,6 +866,7 @@ document.addEventListener('click', (e) => {
     const a = btn.dataset.act;
     if (a === 'decide') return act(btn, 'decide', { ref: btn.dataset.ref, decision: btn.dataset.decision });
     if (a === 'batch') return act(btn, 'decideBatch', { batchId: btn.dataset.batch, decision: btn.dataset.decision });
+    if (a === 'view') return setView(btn.dataset.view);
     if (a === 'dismiss') { UI.error = null; return renderError(); }
     if (a === 'retry') { UI.error = null; renderError(); return boot(); }
     if (a === 'queue' && D.project) return router.open(`/jira/servicedesk/projects/${D.project.key}/queues`);
