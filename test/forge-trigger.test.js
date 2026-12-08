@@ -24,7 +24,15 @@ test('after a reload, kept Jira reports drop links to demo reports that are gone
 test('a request reopened in Jira opens again on the floor, unless its stock was booked or it was deleted', () => {
   const done = { id: 'PF-3', type: 'gap', status: 'done', resolvedAt: '2026-12-08T01:00:00.000Z', resolvedBy: 'S01', resolution: 'restock', decision: 'restock', closedIn: 'jira', dueAt: 'x' };
   const back = reopenedReport(done, '2026-12-08T02:00:00.000Z');
-  assert.deepEqual(back, { id: 'PF-3', type: 'gap', status: 'open', dueAt: 'x', reopenedAt: '2026-12-08T02:00:00.000Z' });
+  assert.deepEqual(back, {
+    id: 'PF-3', type: 'gap', status: 'open', dueAt: 'x', reopenedAt: '2026-12-08T02:00:00.000Z',
+    closedSpans: [{ from: '2026-12-08T01:00:00.000Z', to: '2026-12-08T02:00:00.000Z' }],
+  });
+  // With an SLA, the clock starts again from the reopen; a second reopen adds a second closed span.
+  const timed = reopenedReport({ ...done, slaMinutes: 30 }, '2026-12-08T02:00:00.000Z');
+  assert.equal(timed.dueAt, '2026-12-08T02:30:00.000Z');
+  const twice = reopenedReport({ ...timed, status: 'done', resolvedAt: '2026-12-08T03:00:00.000Z' }, '2026-12-08T04:00:00.000Z');
+  assert.equal(twice.closedSpans.length, 2);
   assert.equal(reopenedReport({ ...done, ledgerId: 'L-1' }, new Date()), null);
   assert.equal(reopenedReport({ ...done, resolution: 'deleted' }, new Date()), null);
 });

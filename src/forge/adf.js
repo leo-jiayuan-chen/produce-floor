@@ -69,6 +69,19 @@ export function askForInfoComment(missing) {
   );
 }
 
+/** Internal note: the request was reopened, but its stock was already booked. */
+export function reopenedBookedComment(label) {
+  return doc(
+    para(
+      text(`Reopened, but ${APP_NAME} already booked this stock`),
+      label ? text(' (') : null,
+      label ? strong(label) : null,
+      label ? text(')') : null,
+      text('. That booking stays, and the report stays closed on the floor map. If more stock is affected, raise a new request.'),
+    ),
+  );
+}
+
 /** Internal note when a decision is made in the app or the Jira request is closed. */
 export function decisionComment({ label, byName, via, ledgerEntry }) {
   const parts = [strong(label), text(` by ${byName} ${via}`)];

@@ -78,6 +78,12 @@ test('gap lost sales: hourly units x price x trading hours empty', () => {
   assert.equal(gapLostSalesCents(gap('G2', '2026-12-15 21:00', '2026-12-16 08:00'), strawberry, { now: LATER, store }), 6384);
 });
 
+test('gap lost sales: a request reopened after being closed loses nothing for the time it was closed', () => {
+  // Raised 10:00, closed 11:00, reopened 13:00, still open at 14:00: two hours lost, not four.
+  const reopened = { ...gap('G1', '2026-12-15 10:00'), closedSpans: [{ from: syd('2026-12-15 11:00'), to: syd('2026-12-15 13:00') }] };
+  assert.equal(gapLostSalesCents(reopened, strawberry, { now: syd('2026-12-15 14:00'), store }), 2 * 3192);
+});
+
 test('gap lost sales: duplicates and other report types count nothing', () => {
   assert.equal(gapLostSalesCents(gap('G1', '2026-12-15 10:00', '2026-12-15 11:00', { duplicateOf: 'G0' }), strawberry, { now: LATER, store }), 0);
   assert.equal(gapLostSalesCents({ ...gap('G1', '2026-12-15 10:00', '2026-12-15 11:00'), type: 'damaged' }, strawberry, { now: LATER, store }), 0);

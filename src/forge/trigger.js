@@ -5,12 +5,12 @@
 //                reopened in Jira, it opens here again unless stock was booked
 //   deleted   -> the report leaves the floor without booking anything
 
-import { adfToText, askForInfoComment, decisionComment, JIRA_PRIORITY, triageComment } from './adf.js';
+import { adfToText, askForInfoComment, decisionComment, JIRA_PRIORITY, reopenedBookedComment, triageComment } from './adf.js';
 import { intakeReport } from './intake.js';
 import {
   addComment, assignIssue, findPanelValue, getComment, getIssue, getIssueProperty, setIssueProperty, setPriority, TRIAGE_PROPERTY,
 } from './jira.js';
-import { actingStaffId, decideReport, reportDecisions } from './ops.js';
+import { actingStaffId, DECISION_LABELS, decideReport, reportDecisions } from './ops.js';
 import { reportFromRequest } from './parse.js';
 import { getConfig, getReport, loadState, newLedgerId, saveLedgerEntry, saveReport, withLock } from './storage.js';
 
@@ -223,7 +223,11 @@ export function reopenedReport(stored, now) {
   // Booked stock stays booked (reopening does not undo a dump), and a deleted request stays gone.
   if (stored.ledgerId || stored.resolution === 'deleted') return null;
   const { resolvedAt, resolvedBy, resolution, decision, closedIn, ...rest } = stored;
-  return { ...rest, status: 'open', reopenedAt: toIso(now) };
+  const at = toIso(now);
+  // The time it spent closed is not lost sales, and the clock starts again from now.
+  const closedSpans = resolvedAt ? [...(stored.closedSpans ?? []), { from: resolvedAt, to: at }] : stored.closedSpans;
+  const dueAt = stored.slaMinutes ? new Date(Date.parse(at) + stored.slaMinutes * 60_000).toISOString() : stored.dueAt;
+  return { ...rest, status: 'open', reopenedAt: at, dueAt, ...(closedSpans ? { closedSpans } : {}) };
 }
 
 /** Called inside the report lock. */
@@ -231,6 +235,8 @@ async function reopen(key, current, now) {
   const next = reopenedReport(current, now);
   if (!next) {
     console.log(`${key}: reopened in Jira; ${current.ledgerId ? 'its stock is already booked, so it stays closed here' : 'it was deleted'}`);
+    // Say so on the request, so nobody waits on the floor for it.
+    if (current.ledgerId) await addComment(key, reopenedBookedComment(DECISION_LABELS[current.decision] ?? null)).catch((e) => console.warn(`${key}: ${e.message}`));
     return;
   }
   await saveReport(next);

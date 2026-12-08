@@ -99,7 +99,13 @@ export function gapLostSalesCents(report, product, { from, to, now, store }) {
   const a = Math.max(created, from === undefined ? created : toDate(from).getTime());
   const b = Math.min(ended, nowMs, to === undefined ? ended : toDate(to).getTime());
   if (b <= a) return 0;
-  const minutes = tradingMinutesBetween(a, b, store);
+  let minutes = tradingMinutesBetween(a, b, store);
+  // A request closed for a while and then reopened lost nothing while it was closed.
+  for (const span of report.closedSpans ?? []) {
+    const s = Math.max(a, toDate(span.from).getTime());
+    const e = Math.min(b, toDate(span.to).getTime());
+    if (e > s) minutes -= tradingMinutesBetween(s, e, store);
+  }
   return roundCents((product.hourlyUnits * product.sellCents * minutes) / 60);
 }
 
