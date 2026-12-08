@@ -187,10 +187,9 @@ modules:
       function: reportIssueAction
       actionVerb: CREATE
       description: >
-        Raise a new floor report (damaged stock, an empty gap, a price tag
-        problem or a hazard) from what someone said, as a request on the
-        connected service project, and triage it straight away. If details are
-        missing it raises nothing and says what is still needed.
+        Raise a floor report (damage, empty gap, price tag or hazard) from what
+        someone said and triage it. If details are missing it raises nothing
+        and says what is needed.
       inputs:
         what:
           title: What happened
