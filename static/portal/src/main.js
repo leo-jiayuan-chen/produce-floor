@@ -78,6 +78,12 @@ function render() {
   $('#qty').value = F.qty;
   $('#qtyUnit').textContent = UNIT[product()?.unit] ?? '';
   $('#facings').value = F.facingsEmpty;
+  renderNeed();
+}
+
+function renderNeed() {
+  const m = missing();
+  $('#need').textContent = m.length ? `Still needed: ${m.join(', ')}` : '';
 }
 
 function report() {
@@ -93,15 +99,33 @@ function report() {
   return out;
 }
 
-function valid() {
-  if (!F.type || !F.zoneId) return false;
-  if (F.type !== 'hazard' && !F.productId) return false;
-  if (F.type === 'damaged') return Number(F.qty) > 0 && !!F.grade;
-  if (F.type === 'gap') return F.facingsEmpty === '' || (Number.isInteger(Number(F.facingsEmpty)) && Number(F.facingsEmpty) > 0);
-  if (F.type === 'price') return !!F.issue;
-  if (F.type === 'hazard') return !!F.kind;
-  return false;
+// One report is one crate or one shelf, not a pallet.
+const MAX_QTY = { kg: 50, other: 100 };
+const maxQty = () => (product()?.unit === 'kg' ? MAX_QTY.kg : MAX_QTY.other);
+function qtyOk() {
+  const n = Number(F.qty);
+  if (!(n > 0) || n > maxQty()) return false;
+  return product()?.unit === 'kg' || Number.isInteger(n);
 }
+const facingsOk = () => F.facingsEmpty === '' || (Number.isInteger(Number(F.facingsEmpty)) && Number(F.facingsEmpty) > 0 && Number(F.facingsEmpty) <= 50);
+
+/** What the chosen report type still needs, in form order. */
+function missing() {
+  if (!F.type) return [];
+  const out = [];
+  if (!F.zoneId) out.push('where');
+  if (F.type !== 'hazard' && !F.productId) out.push('product');
+  if (F.type === 'damaged') {
+    if (F.qty === '' || Number(F.qty) <= 0) out.push('how much');
+    else if (!qtyOk()) out.push(product()?.unit === 'kg' ? `how much (up to ${MAX_QTY.kg} kg)` : `how much (a whole number up to ${MAX_QTY.other})`);
+    if (!F.grade) out.push('how bad');
+  }
+  if (F.type === 'gap' && !facingsOk()) out.push('facings empty (a whole number up to 50)');
+  if (F.type === 'price' && !F.issue) out.push("what's wrong with the tag");
+  if (F.type === 'hazard' && !F.kind) out.push('what kind of hazard');
+  return out;
+}
+const valid = () => !!F.type && missing().length === 0;
 
 let pending = null;
 function submit() {
@@ -127,7 +151,7 @@ function update(patch) {
 function stepQty(dir) {
   const unit = product()?.unit;
   const step = unit === 'kg' ? 0.5 : 1;
-  const n = Math.max(0, (Number(F.qty) || 0) + dir * step);
+  const n = Math.min(maxQty(), Math.max(0, (Number(F.qty) || 0) + dir * step));
   update({ qty: n ? String(Math.round(n * 10) / 10) : '' });
 }
 
@@ -136,8 +160,10 @@ document.addEventListener('click', (e) => {
   if (!b) return;
   const d = b.dataset;
   if (d.type) {
-    const keepProduct = d.type !== 'hazard';
-    update({ type: d.type, productId: keepProduct ? F.productId : '', grade: null, issue: null, kind: null });
+    // Pressing the chosen type again takes the panel back out of the request.
+    const type = F.type === d.type ? null : d.type;
+    const keepProduct = type !== 'hazard';
+    update({ type, productId: keepProduct ? F.productId : '', grade: null, issue: null, kind: null });
   } else if (d.grade) update({ grade: d.grade });
   else if (d.issue) update({ issue: d.issue });
   else if (d.kind) update({ kind: d.kind });
@@ -153,9 +179,17 @@ $('#zone').addEventListener('change', (e) => {
   update({ zoneId, productId: keep ? F.productId : '' });
 });
 $('#product').addEventListener('change', (e) => update({ productId: e.target.value }));
-$('#qty').addEventListener('input', (e) => { F.qty = e.target.value; submit(); });
-$('#facings').addEventListener('input', (e) => { F.facingsEmpty = e.target.value; submit(); });
+$('#qty').addEventListener('input', (e) => { F.qty = e.target.value; renderNeed(); submit(); });
+$('#facings').addEventListener('input', (e) => { F.facingsEmpty = e.target.value; renderNeed(); submit(); });
 $('#form').addEventListener('submit', (e) => e.preventDefault());
+
+// Step out of the request: no fields, nothing that stops it being sent.
+function standDown() {
+  clearTimeout(pending);
+  Object.assign(F, { type: null });
+  $('#form').hidden = true;
+  view.submit({ fields: [], isValid: true }).catch(() => {});
+}
 
 (async () => {
   render();
@@ -163,14 +197,12 @@ $('#form').addEventListener('submit', (e) => e.preventDefault());
     const res = await invoke('portalOptions');
     if (res?.error) throw new Error(res.error);
     // Another project's portal: stay out of its form entirely.
-    if (res?.show === false) {
-      $('#form').hidden = true;
-      view.submit({ fields: [], isValid: true }).catch(() => {});
-      return;
-    }
+    if (res?.show === false) { standDown(); return; }
     catalog = { zones: res.zones ?? [], products: res.products ?? [] };
   } catch (e) {
-    $('#err').textContent = `Could not load the store's zones and products: ${e?.message ?? e}`;
+    standDown();
+    $('#err').textContent = `The floor report fields did not load (${e?.message ?? e}). Describe the problem in the summary instead.`;
+    return;
   }
   $('#form').classList.remove('is-loading');
   render();

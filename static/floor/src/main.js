@@ -118,16 +118,42 @@ function take(res) {
   renderAll();
   return true;
 }
+let version = 0;   // bumped by every action, so an older refresh never lands on top
+async function refresh() {
+  if (!D || UI.busy) return;
+  const v = version;
+  const res = await call('getFloor');
+  if (res.error || !res.floor || v !== version || UI.busy) return;
+  D = adapt(res.floor);
+  ME = res.me ?? ME;
+  renderAll();
+}
+// After an action the page re-renders; put focus back where the user was
+// working instead of dropping it to the top of the page.
+function restoreFocus(where) {
+  if (!where || (document.activeElement && document.activeElement !== document.body)) return;
+  const target = where === 'panel' ? $('#panel h2') : where === 'markdown' ? $('#mdTitle') : null;
+  if (!target) return;
+  target.setAttribute('tabindex', '-1');
+  target.focus({ preventScroll: true });
+}
 async function act(btn, name, payload) {
-  if (UI.busy) return;
+  if (UI.busy) return undefined;
   UI.busy = true;
+  version += 1;
+  const where = btn?.closest('#panel') ? 'panel' : btn?.closest('#mdList') ? 'markdown' : null;
   document.body.classList.add('is-busy');
   btn?.classList.add('is-busy');
   if (btn) btn.disabled = true;
   const res = await call(name, payload);
   UI.busy = false;
   document.body.classList.remove('is-busy');
-  if (!take(res) && btn) { btn.disabled = false; btn.classList.remove('is-busy'); }
+  if (take(res)) restoreFocus(where);
+  else {
+    if (btn) { btn.disabled = false; btn.classList.remove('is-busy'); }
+    // The floor may have moved on (closed in Jira, done by someone else).
+    refresh();
+  }
   return res;
 }
 
@@ -146,7 +172,7 @@ function renderHeader() {
   const longest = Math.max(0, ...over.map((i) => i.due.late));
   $('#kpis').innerHTML = `
     <div class="kpi kpi-risk"><span class="kpi-l">At risk today</span><span class="kpi-v">${D.kpis.atRisk.text}</span>
-      <span class="kpi-s"><span>Damaged <b>${money(damaged)}</b></span><span>Lost sales <b>${money(lost)}</b></span><span>Near expiry <b>${money(md)}</b></span></span></div>
+      <span class="kpi-s"><span>Damaged <b>${money(damaged)}</b></span><span>Lost sales <b>${money(lost)}</b></span><span>Markdown <b>${money(md)}</b></span></span></div>
     <div class="kpi"><span class="kpi-l">Open items</span><span class="kpi-v">${D.kpis.open}</span>
       <span class="kpi-s">${[1, 2, 3].filter((n) => count(n)).map((n) => priBadge(n, ' ' + count(n))).join(' ')}</span></div>
     <div class="kpi kpi-over"><span class="kpi-l">Overdue</span><span class="kpi-v">${icon('i-clock')}${D.kpis.overdue}</span><span class="kpi-s">${over.length ? `<span>Longest <b>${longest} min</b></span>` : ''}</span></div>`;
@@ -164,8 +190,11 @@ function renderAlerts() {
 }
 
 function renderError() {
+  const button = D
+    ? '<button type="button" class="btn btn-sm" data-act="dismiss">Dismiss</button>'
+    : '<button type="button" class="btn btn-sm" data-act="retry">Try again</button>';
   $('#err').innerHTML = UI.error
-    ? `<div class="err" role="alert">${icon('i-p2')}<span>${esc(UI.error)}</span><button type="button" class="btn btn-sm" data-act="dismiss">Dismiss</button></div>`
+    ? `<div class="err" role="alert">${icon('i-p2')}<span>${esc(UI.error)}</span>${button}</div>`
     : '';
 }
 
@@ -201,7 +230,7 @@ function renderSetup() {
       </form>
       <form class="su-row" data-form="use">
         <span class="su-l">Or use</span>
-        <select name="id" aria-label="Existing service project">${UI.projects === null ? '<option value="">Loading projects</option>'
+        <select name="id" aria-label="Existing service project">${UI.projects == null ? '<option value="">Loading projects</option>'
           : UI.projects.length ? UI.projects.map((x) => `<option value="${esc(x.id)}"${p && p.id === x.id ? ' selected' : ''}>${esc(x.name)} (${esc(x.key)})</option>`).join('')
             : '<option value="">No service projects yet</option>'}</select>
         <button type="submit" class="btn"${UI.projects?.length ? '' : ' disabled'}>Use project</button>
@@ -224,7 +253,9 @@ function decisionButtons(list, attrs) {
 }
 
 function itemRow(i) {
-  const amount = i.cents ? `<b>${money(i.cents)}</b><span class="k">${i.type === 'gap' ? 'lost sales' : 'stock'}</span>` : '';
+  const amount = !i.cents ? ''
+    : i.heldBack ? `<b>${money(i.cents)}</b><span class="k">not counted</span>`
+      : `<b>${money(i.cents)}</b><span class="k">${i.type === 'gap' ? 'lost sales' : 'stock'}</span>`;
   const key = i.issueKey
     ? `<button type="button" class="it-key lnk" data-act="issue" data-key="${esc(i.issueKey)}">${esc(i.issueKey)}</button>`
     : `<span class="it-key">${esc(i.key)}</span>`;
@@ -344,7 +375,7 @@ function renderHandover() {
       ${priBadge(Number(r.priority.slice(1)))}
       <div><b>${esc(r.what)}</b><span>${esc(r.zone)} · ${esc(r.assignee)}</span></div>
       <span class="ho-due${/^overdue/.test(r.due) ? ' is-over' : ''}">${esc(cap(r.due))}</span></li>`).join('')}</ol>` : `<div class="pn-empty">${icon('i-ok')}Nothing open</div>`}
-    ${h.waitingForDelivery.length ? `<h3 class="card-s">Waiting for delivery</h3><ul class="ho-list">${h.waitingForDelivery.map((x) => `<li>${esc(typeof x === 'string' ? x : x.what ?? '')}</li>`).join('')}</ul>` : ''}
+    ${h.waitingForDelivery.length ? `<h3 class="card-s">Waiting for delivery</h3><ul class="ho-list">${h.waitingForDelivery.map((x) => `<li><b>${esc(x.product)}</b> · ${esc(x.ref)}${x.expected ? ` · next delivery ${esc(x.expected)}` : ''}</li>`).join('')}</ul>` : ''}
     <h3 class="card-s">On shift</h3>
     <ul class="ho-staff">${onShift || '<li><b>Nobody on shift</b></li>'}</ul>
     ${UI.rovo ? `<div class="card-f"><button type="button" class="btn" data-act="askHandover">${icon('i-chat')}Write it up in ${esc(APP_NAME)}</button></div>` : ''}`;
@@ -542,7 +573,8 @@ const MapView = (() => {
   }
   function plate(z) {
     const [x, y, w, d] = z.plate, st = STATE[z.risk], q = top(x, y, w, d, 0.006);
-    return `<g class="plate" data-zone="${esc(z.id)}" tabindex="0" role="button" aria-label="${esc(z.name)}">` +
+    // Keyboard and screen readers use the pin buttons; the plate is for the mouse.
+    return `<g class="plate" data-zone="${esc(z.id)}">` +
       poly(q, `class="pl" fill="${st.plate}" stroke="${st.line}" stroke-width="${z.risk === 'p1' ? 2.5 : 1.5}"`) +
       (z.risk === 'p1' ? poly(q, 'fill="url(#hatch)" pointer-events="none"') : '') + '</g>';
   }
@@ -725,6 +757,7 @@ document.addEventListener('click', (e) => {
     if (a === 'decide') return act(btn, 'decide', { ref: btn.dataset.ref, decision: btn.dataset.decision });
     if (a === 'batch') return act(btn, 'decideBatch', { batchId: btn.dataset.batch, decision: btn.dataset.decision });
     if (a === 'dismiss') { UI.error = null; return renderError(); }
+    if (a === 'retry') { UI.error = null; renderError(); return boot(); }
     if (a === 'queue' && D.project) return router.open(`/jira/servicedesk/projects/${D.project.key}/queues`);
     if (a === 'issue') return router.open(`/browse/${btn.dataset.key}`);
     if (a === 'toggleSetup') { UI.setupOpen = !UI.setupOpen; return renderSetup(); }
@@ -739,13 +772,13 @@ document.addEventListener('click', (e) => {
   if (t) select(t.dataset.zone, { reveal: !!t.dataset.reveal });
   return undefined;
 });
-document.addEventListener('keydown', (e) => {
-  const t = e.target.closest && e.target.closest('svg [data-zone]');
-  if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); select(t.dataset.zone); }
-});
-document.addEventListener('change', (e) => {
+document.addEventListener('change', async (e) => {
   const sel = e.target.closest('select[data-act="linkMe"]');
-  if (sel) act(null, 'linkMe', { staffId: sel.value || null });
+  if (!sel) return;
+  // Busy or refused: put the picker back to what the app has saved.
+  if (UI.busy) { renderSetup(); return; }
+  const res = await act(null, 'linkMe', { staffId: sel.value || null });
+  if (!res || res.error) renderSetup();
 });
 document.addEventListener('submit', (e) => {
   const form = e.target.closest('form[data-form]');
@@ -761,16 +794,26 @@ document.addEventListener('submit', (e) => {
 });
 new ResizeObserver(() => Pins.layout()).observe($('#stage'));
 
-(async () => {
-  rovo.isEnabled().then((on) => { UI.rovo = !!on; if (D) { renderHandover(); renderPanel(UI.selected); } }).catch(() => {});
+// Keep due times and new reports current without a reload, but never while
+// someone is in the middle of something on the page.
+function quiet() {
+  const a = document.activeElement;
+  return !document.hidden && !UI.busy && (!a || a === document.body) && !document.querySelector('details[open]');
+}
+setInterval(() => { if (quiet()) refresh(); }, 60_000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+
+async function boot() {
   const res = await call('getFloor');
-  if (res.error) {
-    $('#app').classList.remove('is-loading');
-    UI.error = res.error;
+  if (res.error || !res.floor) {
+    // Stay in the loading state so empty boxes are not shown as the store.
+    UI.error = res.error ?? 'No answer from the app';
     renderError();
     return;
   }
   D = adapt(res.floor);
   ME = res.me ?? ME;
   renderAll();
-})();
+}
+rovo.isEnabled().then((on) => { UI.rovo = !!on; if (D) { renderHandover(); renderPanel(UI.selected); } }).catch(() => {});
+boot();
