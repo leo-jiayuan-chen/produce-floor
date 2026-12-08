@@ -176,7 +176,8 @@ export function findDuplicates(report, openReports, now, settings) {
   const chronological = (a, b) => toDate(a.createdAt).getTime() - toDate(b.createdAt).getTime() || byString(a.id, b.id);
   const duplicates = candidates
     .filter((r) => {
-      if (r.type !== report.type || !sameProduct(r)) return false;
+      // A report already marked as a repeat is never the original: once its original is closed, a new gap is new.
+      if (r.duplicateOf || r.type !== report.type || !sameProduct(r)) return false;
       const age = (at - toDate(r.createdAt).getTime()) / 60_000;
       if (age <= windowMinutes) return true;
       return r.status === 'waiting' && Boolean(r.expectedDeliveryAt) && at < toDate(/** @type {string} */ (r.expectedDeliveryAt)).getTime();

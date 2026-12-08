@@ -291,6 +291,14 @@ test('duplicates must match type, zone and product, and still be unresolved', ()
   assert.deepEqual(r.related.map((x) => x.id), ['R-4']);
 });
 
+test('a new gap is not a repeat of a repeat whose original is already closed', () => {
+  // G1 was refilled; G2 was flagged as its repeat and left open; the shelf is empty again.
+  const g2 = existing('G2', { ...berryGap, duplicateOf: 'G1' }, 170);
+  const r = findDuplicates({ id: 'G3', ...berryGap }, [g2], PEAK, settings);
+  assert.equal(r.duplicateOf, null);
+  assert.equal(findDuplicates({ id: 'G3', ...berryGap }, [existing('G1', berryGap, 180), g2], PEAK, settings).duplicateOf, 'G1');
+});
+
 test('the earliest matching report is the one to merge into', () => {
   const r = findDuplicates({ id: 'R-NEW', ...berryGap }, [existing('R-2', berryGap, 30), existing('R-1', berryGap, 90), existing('R-0', berryGap, 90)], PEAK, settings);
   assert.equal(r.duplicateOf, 'R-0'); // same age: lower id

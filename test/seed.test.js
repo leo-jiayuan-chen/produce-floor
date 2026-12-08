@@ -314,6 +314,20 @@ test('whatever day the demo is set up, the markdown list has a slow seller', () 
   }
 });
 
+test('whatever hour the demo is set up, even before the morning delivery, there is a slow seller', () => {
+  // Judges in the US and Europe set up in the Sydney night; before 06:00 the newest batch is a day old.
+  const day0 = today - 3; // a Wednesday
+  const at = (d, h, m = 0) => localToUtc(dateKeyFromDayNumber(day0 + d), h * 60 + m, tz).toISOString();
+  const times = [];
+  for (let h = 0; h < 24; h += 1) times.push(at(0, h));
+  times.push(at(0, 20, 30), at(1, 2), at(1, 5, 30), at(3, 2), at(3, 5, 30), at(4, 23, 30));
+  for (const now of times) {
+    const s = createDemoStore({ now });
+    const list = markdownList({ batches: s.batches, products: s.products, now, store: s.store });
+    assert.ok(list.some((i) => i.reason === 'slow_seller'), `no slow seller at ${now}`);
+  }
+});
+
 // ---------------------------------------------------------------- catalog
 
 test('the catalog prices and ranges like a real department', () => {

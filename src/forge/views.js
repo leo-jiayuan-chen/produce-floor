@@ -9,7 +9,7 @@ import { shiftHandover, shrinkReport } from '../domain/reports.js';
 import { onShift, shiftLabel } from '../domain/roster.js';
 import { storeTimeZone } from '../domain/store.js';
 import { isOpen, isOverdue, isUnresolved, PRIORITIES } from '../domain/triage.js';
-import { formatLocal, MS_PER_DAY, minutesBetween, toDate } from '../domain/time.js';
+import { formatLocal, localDayNumber, localParts, MS_PER_DAY, minutesBetween, toDate, WEEKDAY_NAMES } from '../domain/time.js';
 import { clockTime } from './adf.js';
 import { FLOOR, hazardSpot, productLook, zoneGeometry } from './layout.js';
 import { DECISION_LABELS, batchDecisions, reportDecisions } from './ops.js';
@@ -58,9 +58,16 @@ export function describeReport(state, r) {
   return HAZARD_TEXT[r.kind] ?? 'Hazard';
 }
 
+/** "06:00" if it is today in the store, "Wed 06:00" if it is another day. */
+function dayClock(at, now, store) {
+  const tz = storeTimeZone(store);
+  const time = clockTime(at, store);
+  return localDayNumber(at, tz) === localDayNumber(now, tz) ? time : `${WEEKDAY_NAMES[localParts(at, tz).weekday]} ${time}`;
+}
+
 /** SLA state for a report: over, soon (10 min or less), ok, or paused (waiting for delivery). */
 export function dueState(state, r, now) {
-  if (r.status === 'waiting') return { s: 'paused', at: r.expectedDeliveryAt ? clockTime(r.expectedDeliveryAt, state.store) : null };
+  if (r.status === 'waiting') return { s: 'paused', at: r.expectedDeliveryAt ? dayClock(r.expectedDeliveryAt, now, state.store) : null };
   const left = Math.round(minutesBetween(now, r.dueAt));
   const at = clockTime(r.dueAt, state.store);
   if (isOverdue(r, now)) return { s: 'over', at, late: -left };

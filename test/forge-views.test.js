@@ -4,7 +4,7 @@ import { createDemoStore } from '../src/domain/seed.js';
 import { sampleReports } from '../src/forge/samples.js';
 import { decideReport } from '../src/forge/ops.js';
 import { markdownList } from '../src/domain/expiry.js';
-import { describeReport, floorView, handoverView, markdownView, resolveZone, shrinkView, zoneView } from '../src/forge/views.js';
+import { describeReport, dueState, floorView, handoverView, markdownView, resolveZone, shrinkView, zoneView } from '../src/forge/views.js';
 
 const NOW = '2026-12-02T03:15:00.000Z'; // Wed 14:15 Sydney
 
@@ -168,4 +168,12 @@ test('the floor payload covers every zone and drops finished work', () => {
   const out = decideReport(s, { ref: hazard.key, by: 'S01', at: NOW });
   const after = floorView({ ...s, reports: s.reports.map((r) => (r.id === out.report.id ? out.report : r)) }, { now: NOW });
   assert.ok(!after.items.some((i) => i.key === hazard.key));
+});
+
+test('a delivery due on another day says which day, one due today just the time', () => {
+  const s = state();
+  const waiting = (at) => ({ status: 'waiting', expectedDeliveryAt: at });
+  assert.equal(dueState(s, waiting('2026-12-02T19:00:00.000Z'), NOW).at, 'Thu 06:00'); // Thu 06:00 Sydney
+  assert.equal(dueState(s, waiting('2026-12-02T06:00:00.000Z'), NOW).at, '17:00'); // later today
+  assert.equal(dueState(s, { status: 'waiting' }, NOW).at, null);
 });

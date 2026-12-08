@@ -286,14 +286,17 @@ function pickKey(rng, weights) {
   return rng.weighted(keys, (k) => weights[k]);
 }
 
+const MAX_EXTRA_CASES = 8;
+
 /**
  * The demo moment needs a slow seller on the markdown list, and left to chance
  * it shows up about one morning in seven. When there is none, the supplier
- * over-sent one line: 2-4 extra cases go on its newest batch, on the line that
+ * over-sent one line: 2-8 extra cases go on its newest batch, on the line that
  * needs the fewest to become a slow seller (first in the catalog on a tie).
- * Only the excess is marked down, so the row reads "8 bunches Basil (of 59
- * bunches)". No random numbers are drawn, so the history is the same with or
- * without it.
+ * Before the 06:00 delivery the newest batch is a day old, so overnight it can
+ * take 5-7 cases. Only the excess is marked down, so the row reads "8 bunches
+ * Basil (of 59 bunches)". No random numbers are drawn, so the history is the
+ * same with or without it.
  * @param {{stock: Map<string, Batch[]>, products: Product[], caseQty: Map<string, number>, now: Date, store: any}} args
  */
 function overSendForDemo({ stock, products, caseQty, now, store }) {
@@ -309,7 +312,7 @@ function overSendForDemo({ stock, products, caseQty, now, store }) {
     if (list.length === 0) continue;
     const newest = list.reduce((a, b) => (toDate(b.receivedAt).getTime() >= toDate(a.receivedAt).getTime() ? b : a));
     const size = /** @type {number} */ (caseQty.get(p.id));
-    for (let cases = 2; cases <= 4 && (!best || cases < best.cases); cases += 1) {
+    for (let cases = 2; cases <= MAX_EXTRA_CASES && (!best || cases < best.cases); cases += 1) {
       if (slow(list.map((b) => (b === newest ? { ...b, qty: b.qty + cases * size } : b)))) {
         best = { product: p, batch: newest, cases };
         break;
