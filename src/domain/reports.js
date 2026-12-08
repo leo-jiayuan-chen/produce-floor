@@ -189,6 +189,36 @@ function comparedRange(period, now, store, offset, range) {
   return { ...previous, end: new Date(Math.min(cut, Date.parse(previous.end))).toISOString(), partial: true };
 }
 
+/** Reasons booked once a day, at the markdown walk. */
+const WALK_REASONS = new Set(['near_expiry', 'slow_seller', 'expired']);
+
+/**
+ * Ledger for the stretch compared with a period still in progress. Until
+ * today's markdown walk is booked, the matching day of the previous stretch
+ * leaves its walk out too, so the comparison is like for like rather than a
+ * drop that only means "the walk has not been confirmed yet".
+ * @param {LedgerEntry[]} ledger
+ * @param {Date|string|number} now
+ * @param {Partial<Store>} store
+ * @param {{end: string}} previous
+ */
+function likeForLike(ledger, now, store, previous) {
+  const tz = storeTimeZone(store);
+  const nowMs = toDate(now).getTime();
+  const todayStart = localToUtc(localParts(nowMs, tz).dateKey, 0, tz).getTime();
+  const walkedToday = ledger.some((e) => {
+    const at = toDate(e.decidedAt).getTime();
+    return WALK_REASONS.has(e.reason) && at >= todayStart && at <= nowMs;
+  });
+  if (walkedToday) return ledger;
+  const end = Date.parse(previous.end);
+  const dayStart = localToUtc(localParts(end, tz).dateKey, 0, tz).getTime();
+  return ledger.filter((e) => {
+    const at = toDate(e.decidedAt).getTime();
+    return !(WALK_REASONS.has(e.reason) && at >= dayStart && at < end);
+  });
+}
+
 /**
  * Shrink report for a day or a week, compared with the period before (only
  * up to the same point when this one is still running; previousRange.partial
@@ -199,7 +229,8 @@ export function shrinkReport({ ledger = [], reports = [], products, zones, store
   const range = periodRange(period, now, store, offset);
   const previousRange = comparedRange(period, now, store, offset, range);
   const cur = aggregate({ ledger, reports, products, store, now, range });
-  const prev = aggregate({ ledger, reports, products, store, now, range: previousRange });
+  const prevLedger = previousRange.partial ? likeForLike(ledger, now, store, previousRange) : ledger;
+  const prev = aggregate({ ledger: prevLedger, reports, products, store, now, range: previousRange });
   const byCents = (a, b) => b.shrinkCents - a.shrinkCents || b.lostSalesCents - a.lostSalesCents;
   const zoneIds = new Set([...cur.byZone.keys(), ...prev.byZone.keys()]);
   const byZone = [...zoneIds]
@@ -262,16 +293,25 @@ function byUrgency(a, b) {
   return rankOf(a) - rankOf(b) || dueOf(a) - dueOf(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
+/** A shift that ended this recently is still writing its handover. */
+const HANDOVER_GRACE_MINUTES = 30;
+
 /**
  * Start of "this shift" for a handover: the earliest start among the shifts
- * running now, or local midnight when nobody is on.
+ * running now or ended in the last half hour (the late shift writing its
+ * handover at 22:00 as the night fill comes on), or local midnight when
+ * nobody is or was just on.
  * @param {{staff: StaffMember[], shifts: Shift[], now: Date|string|number, store: Partial<Store>}} args
  */
 export function currentShiftStart({ staff, shifts, now, store }) {
   const tz = storeTimeZone(store);
-  const active = onShift({ staff, shifts, now, timeZone: tz });
-  if (active.length === 0) return localToUtc(dateKeyFromDayNumber(localDayNumber(now, tz)), 0, tz);
-  return new Date(Math.min(...active.map((e) => shiftStartedAt(e.shift, now, tz).getTime())));
+  const earlier = new Date(toDate(now).getTime() - HANDOVER_GRACE_MINUTES * 60_000);
+  const starts = [
+    ...onShift({ staff, shifts, now, timeZone: tz }).map((e) => shiftStartedAt(e.shift, now, tz).getTime()),
+    ...onShift({ staff, shifts, now: earlier, timeZone: tz }).map((e) => shiftStartedAt(e.shift, earlier, tz).getTime()),
+  ];
+  if (starts.length === 0) return localToUtc(dateKeyFromDayNumber(localDayNumber(now, tz)), 0, tz);
+  return new Date(Math.min(...starts));
 }
 
 /**

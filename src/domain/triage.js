@@ -10,7 +10,7 @@ import { daysOnShelf, daysRemaining, stockOnHand } from './expiry.js';
 import { formatCents, roundCents } from './money.js';
 import { coveredZoneIds, nextShiftStart, onShift, shiftEndsAt, shiftLabel } from './roster.js';
 import { getSettings, nextDeliveryAt, storeTimeZone, tradingMinutesBetween } from './store.js';
-import { addMinutes, formatLocal, inWeeklyWindow, minutesBetween, toDate } from './time.js';
+import { addMinutes, formatHHMM, formatLocal, inWeeklyWindow, localParts, minutesBetween, toDate } from './time.js';
 import { getZone, zoneName } from './zones.js';
 
 /**
@@ -438,17 +438,30 @@ export function triage(report, ctx) {
   const who = chooseAssignee({
     zoneId: report.zoneId, zones, staff, shifts, openReports, now, store, excludeId: report.id, dueAt: addMinutes(now, slaMinutes),
   });
-  // Nobody on shift: the clock starts when the next shift does. A hazard keeps
-  // its clock from now.
-  let clockStart = now;
+  // Nobody on shift: the clock starts when the next shift does. Somebody on
+  // shift who goes home before the due time with nobody after them: the clock
+  // stops when they leave and the rest runs from the next shift. A hazard
+  // keeps its clock from now either way.
+  let dueAt = addMinutes(now, slaMinutes);
   let whoReason = who.reason;
   if (who.tier === 'none') {
     const next = nextShiftStart({ staff, shifts, now, timeZone: tz });
     if (report.type === 'hazard') {
       whoReason = `Unassigned: nobody on shift; a hazard keeps its ${slaMinutes}-min clock from now`;
     } else if (next) {
-      clockStart = next;
+      dueAt = addMinutes(next, slaMinutes);
       whoReason = `Unassigned: nobody on shift; the ${slaMinutes}-min clock starts when the next shift starts (${formatLocal(next, tz)})`;
+    }
+  } else if (report.type !== 'hazard' && who.assignee) {
+    const mine = onShift({ staff, shifts, now, timeZone: tz }).find((e) => e.member.id === who.assignee?.staffId);
+    const leaves = mine ? shiftEndsAt(mine.shift, now, tz) : null;
+    if (leaves && leaves.getTime() < dueAt.getTime() && onShift({ staff, shifts, now: leaves, timeZone: tz }).length === 0) {
+      const next = nextShiftStart({ staff, shifts, now: leaves, timeZone: tz });
+      if (next) {
+        const left = minutesBetween(leaves, dueAt);
+        dueAt = addMinutes(next, left);
+        whoReason += `; nobody is on after ${formatHHMM(localParts(leaves, tz).minutes)}, so the last ${Math.round(left)} min wait for the next shift (${formatLocal(next, tz)})`;
+      }
     }
   }
   reasons.push(whoReason);
@@ -457,7 +470,7 @@ export function triage(report, ctx) {
   return {
     priority,
     slaMinutes,
-    dueAt: addMinutes(clockStart, slaMinutes).toISOString(),
+    dueAt: dueAt.toISOString(),
     assignee: who.assignee,
     duplicateOf: dup.duplicateOf,
     relatedIds: dup.related.map((r) => r.id),

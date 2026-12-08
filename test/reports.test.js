@@ -219,6 +219,27 @@ test('a period in progress is compared with the same stretch of the one before',
   assert.equal(day.previousTotals.count, 1); // L4 at 07:30, not L3 at 12:00
 });
 
+test("until today's markdown walk is booked, the matching day before leaves its walk out too", () => {
+  const l = [
+    entry('Y1', 'strawberry', 'z-berries', 'near_expiry', 6, 5000, 2000, '2026-12-15 07:30'), // yesterday's walk
+    entry('Y2', 'potato', 'z-ground', 'damaged_B', 2, 1000, 0, '2026-12-15 08:00'),
+    entry('T1', 'potato', 'z-ground', 'damaged_B', 4, 2000, 0, '2026-12-16 08:00'),
+    entry('W1', 'spinach', 'z-leafy', 'expired', 1, 400, 0, '2026-12-08 07:30'), // last Tuesday's walk
+    entry('W2', 'spinach', 'z-leafy', 'expired', 1, 700, 0, '2026-12-09 07:30'), // last Wednesday's walk
+  ];
+  const day = shrinkReport({ ledger: l, products, zones, store, period: 'day', now: NOW });
+  assert.equal(day.previousTotals.shrinkCents, 1000); // Y2 only, not Y1
+  assert.equal(day.totals.shrinkCents, 2000);
+  // Last week: Monday and Tuesday keep their walks; only Wednesday's is left out.
+  assert.equal(shrinkReport({ ledger: l, products, zones, store, period: 'week', now: NOW }).previousTotals.shrinkCents, 400);
+  // Once today's walk is booked, both sides count their walks.
+  const walked = [...l, entry('T2', 'strawberry', 'z-berries', 'slow_seller', 3, 600, 300, '2026-12-16 07:40')];
+  assert.equal(shrinkReport({ ledger: walked, products, zones, store, period: 'day', now: NOW }).previousTotals.shrinkCents, 4000);
+  assert.equal(shrinkReport({ ledger: walked, products, zones, store, period: 'week', now: NOW }).previousTotals.shrinkCents, 1100);
+  // A finished period is never trimmed.
+  assert.equal(shrinkReport({ ledger: l, products, zones, store, period: 'day', now: NOW, offset: -1 }).totals.shrinkCents, 4000);
+});
+
 test('a finished period is compared with the whole one before', () => {
   const last = shrinkReport({ ledger, reports, products, zones, store, period: 'week', now: NOW, offset: -1 });
   assert.equal(last.range.label, 'week of 2026-12-07');
@@ -278,6 +299,12 @@ test('current shift start: the earliest start among the shifts on now, else loca
   assert.equal(currentShiftStart({ staff, shifts, now: syd('2026-12-15 15:00'), store }).toISOString(), syd('2026-12-15 14:00'));
   assert.equal(currentShiftStart({ staff, shifts, now: syd('2026-12-15 14:15'), store }).toISOString(), syd('2026-12-15 06:00'));
   assert.equal(currentShiftStart({ staff, shifts, now: syd('2026-12-15 23:00'), store }).toISOString(), syd('2026-12-15 00:00'));
+  // Just after a shift ends, its handover still covers that shift.
+  assert.equal(currentShiftStart({ staff, shifts, now: syd('2026-12-15 22:10'), store }).toISOString(), syd('2026-12-15 14:00'));
+  assert.equal(currentShiftStart({ staff, shifts, now: syd('2026-12-15 14:45'), store }).toISOString(), syd('2026-12-15 06:00'));
+  const night = [...shifts, { id: 'tue-S04n', staffId: 'S04', weekday: 2, start: '22:00', end: '04:00' }];
+  assert.equal(currentShiftStart({ staff, shifts: night, now: syd('2026-12-15 22:00'), store }).toISOString(), syd('2026-12-15 14:00'));
+  assert.equal(currentShiftStart({ staff, shifts: night, now: syd('2026-12-15 22:30'), store }).toISOString(), syd('2026-12-15 22:00'));
 });
 
 const R = (id, fields) => ({ id, status: 'open', createdAt: syd('2026-12-15 16:00'), ...fields });

@@ -14,6 +14,7 @@ import {
   validateReport,
 } from '../src/domain/triage.js';
 import { getSettings } from '../src/domain/store.js';
+import { createDemoStore } from '../src/domain/seed.js';
 
 // December in Sydney is UTC+11.
 const syd = (local) => new Date(`${local.replace(' ', 'T')}:00+11:00`).toISOString();
@@ -502,4 +503,21 @@ test('overdue only after the due time, and never while waiting for delivery', ()
   assert.equal(isOverdue({ ...due, status: 'waiting' }, syd('2026-12-15 23:00')), false);
   assert.equal(isOverdue({ ...due, status: 'done' }, syd('2026-12-15 23:00')), false);
   assert.equal(isOverdue({ id: 'R-2', status: 'open' }, syd('2026-12-15 23:00')), false);
+});
+
+test('when the only person on goes home before the due time, the rest of the clock waits for the next shift', () => {
+  const at = (iso) => new Date(iso).toISOString();
+  const run = (now, fields) => {
+    const demo = createDemoStore({ now });
+    return triage({ id: 'PD-T', createdAt: now, ...fields }, { ...demo, now, openReports: demo.reports });
+  };
+  const potato = { type: 'damaged', zoneId: 'z-ground', productId: 'potato', qty: 2, grade: 'A' };
+  // Saturday 21:20: the lead leaves at 21:30 and nobody is on until Sunday 07:00; 50 of the 60 minutes are left.
+  const late = run(at('2026-11-28T21:20:00+11:00'), potato);
+  assert.equal(late.dueAt, at('2026-11-29T07:50:00+11:00'));
+  assert.match(late.reasons.join(' '), /nobody is on after 21:30, so the last 50 min wait for the next shift/);
+  // A hazard keeps its clock.
+  assert.equal(run(at('2026-11-28T21:20:00+11:00'), { type: 'hazard', zoneId: 'z-ground', kind: 'spill' }).dueAt, at('2026-11-28T21:30:00+11:00'));
+  // Earlier in the shift the due time is before they leave: nothing changes.
+  assert.equal(run(at('2026-11-28T19:00:00+11:00'), potato).dueAt, at('2026-11-28T20:00:00+11:00'));
 });
