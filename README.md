@@ -115,9 +115,10 @@ the customer portal". **Dismiss** closes the box at any time.
 
 Work goes to whoever is rostered for that zone at the store's local time.
 To have later work for one of them assigned to you in Jira, pick that name
-under **I'm on the roster as** in the set-up bar. The easiest way to choose: after your
-first report, its internal note says "On it:" and a name (see Try it 1). The
-choice is saved at once, and the page says "You are on the roster as ...".
+under **I'm on the roster as** in the set-up bar. An easy way to choose:
+after your first report, its internal note says "On it:" and a name (see
+Try it 1). The choice is saved at once, and the page says "You are on the
+roster as ...".
 
 ## Try it
 
@@ -183,8 +184,9 @@ About 2 minutes.
 
 The next steps on the zone panel depend on the report: **Dump**, **30%
 off**, **50% off**, **Value bag**, **Juicing bag**, **Restock**, **Out until
-delivery**, **Reprint tag** for a price tag, and **Mop + sign** or **Make
-safe** for a hazard.
+delivery**, **Reprint tag** for a price tag, **Mop + sign**, **Clear +
+sign** or **Make safe** for a hazard, and **Close as duplicate** for a
+possible duplicate.
 
 ### 3. Ask the Rovo agent
 
@@ -245,15 +247,15 @@ kept."
   as P1 (Highest) and shows as a red banner at the top of the floor page.
 - Raise a request with only a summary and leave the panel alone:
   `6 punnets of strawberries mouldy in berries`. The app reads it from the
-  text, and its internal note starts "Read from your text:". With something
-  missing, such as just `strawberries mouldy`, the app replies to the
-  reporter asking for the quantity. A reply on the request with the amount
-  gets it triaged.
+  text, and its internal note has a line "Read from your text:" saying what
+  it understood. With something missing, such as just `strawberries
+  mouldy`, the app replies to the reporter asking for the quantity. A reply
+  on the request with the amount gets it triaged.
 - Report the same damaged product twice within two hours (an empty shelf:
   within four hours) while the first is still open. The second is tagged as
-  a possible duplicate, its stock is not counted twice, its note says the
-  first report covers it, and in Jira it is linked to the first as a
-  duplicate.
+  a possible duplicate: its note says "Possible duplicate of" the first one
+  and that the money at risk is counted there, not again, and in Jira it is
+  linked to the first as a duplicate.
 
 ## Rovo
 
