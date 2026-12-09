@@ -24,7 +24,8 @@ const floor = () => {
   return { floor: floorView(state, { now, config: state.config }), me: { staffId: linked ? linked[0] : null } };
 };
 
-const slow = new URLSearchParams(globalThis.location?.search ?? '').has('slow');
+const query = () => new URLSearchParams(globalThis.location?.search ?? '');
+const slow = query().has('slow');
 // What set-up says on a site where the new request type is not on the portal yet.
 const REQUEST_TYPE = {
   id: '21', name: 'Report a floor problem', created: true, onPortal: false, fields: ['summary', 'description'],
@@ -57,9 +58,11 @@ const handlers = {
   },
   loadDemo: () => { const config = state.config; state = { ...fresh(), config }; return floor(); },
   listProjects: () => ({ projects: [{ id: '10001', key: 'PF', name: 'Produce floor' }] }),
-  // Set-up on a real site takes about 20 seconds; ?slow=1 waits that long here.
+  // ?onportal=1, read on each call, answers as if the type had been put on the portal since set-up.
+  requestTypeStatus: () => ({ requestTypeId: REQUEST_TYPE.id, onPortal: query().has('onportal') }),
+  // Set-up on a real site takes up to a minute; ?slow=1 waits 50 seconds here.
   createProject: async ({ key, name }) => {
-    await new Promise((r) => setTimeout(r, slow ? 20000 : 2500));
+    await new Promise((r) => setTimeout(r, slow ? 50000 : 2500));
     state.config = { ...state.config, projectId: '10001', projectKey: String(key).toUpperCase(), projectName: name, serviceDeskId: '3' };
     return { ...floor(), requestType: { ...REQUEST_TYPE } };
   },

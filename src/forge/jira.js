@@ -222,18 +222,23 @@ export async function serviceDeskIdOf(projectId, as = 'app') {
   return null;
 }
 
-/**
- * Request types on a service desk (first page is plenty). `groupIds` empty
- * means the type is not on the customer portal.
- */
+/** A request type as the app uses it. `groupIds` empty means it is not on the customer portal. */
+const typeView = (t) => ({
+  id: String(t.id),
+  name: t.name,
+  issueTypeId: t.issueTypeId == null ? null : String(t.issueTypeId),
+  groupIds: (t.groupIds ?? []).map(String),
+});
+
+/** Request types on a service desk (first page is plenty). */
 export async function requestTypes(serviceDeskId, as = 'user') {
   const out = await call('List request types', route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype?limit=50`, { as });
-  return (out?.values ?? []).map((t) => ({
-    id: String(t.id),
-    name: t.name,
-    issueTypeId: t.issueTypeId == null ? null : String(t.issueTypeId),
-    groupIds: (t.groupIds ?? []).map(String),
-  }));
+  return (out?.values ?? []).map(typeView);
+}
+
+/** One request type, to see whether it has been put on the portal since set-up. */
+export async function getRequestType(serviceDeskId, requestTypeId, as = 'user') {
+  return typeView(await call('Read request type', route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype/${requestTypeId}`, { as }));
 }
 
 /** The fields a request type shows, and which of them must be filled. */
@@ -253,7 +258,7 @@ export async function createRequestType({ serviceDeskId, issueTypeId, name, desc
     experimental: true,
     body: { issueTypeId, name, description, helpText },
   });
-  return { id: String(out.id), name: out.name, issueTypeId: out.issueTypeId == null ? null : String(out.issueTypeId), groupIds: (out.groupIds ?? []).map(String) };
+  return typeView(out);
 }
 
 /** Raise a request on the portal as the signed-in user. @returns {Promise<{issueKey: string, issueId: string}>} */

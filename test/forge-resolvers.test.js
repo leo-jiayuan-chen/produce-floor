@@ -87,6 +87,45 @@ test('connecting a project adds a request type that needs only a summary, as the
   assert.equal(fakes.jira.requestTypes.filter((t) => t.name === 'Report a floor problem').length, 1);
 });
 
+test('the floor page can ask whether the request type set-up added is on the portal yet', T, async () => {
+  fakes.reset();
+  fakes.jira.projects = [{ id: '10000', key: 'PF', name: 'Produce Floor' }];
+  fakes.jira.desks = [{ id: '7', projectId: '10000' }];
+  fakes.jira.requestTypes = structuredClone(FACILITIES);
+  // Nothing connected yet: nothing to tell.
+  assert.deepEqual(await call(floorHandler, 'requestTypeStatus'), { requestTypeId: null, onPortal: null });
+  const { requestType } = await call(floorHandler, 'useProject', { id: '10000' });
+  const id = requestType.id;
+  assert.equal(requestType.onPortal, false);
+  assert.deepEqual(await call(floorHandler, 'requestTypeStatus'), { requestTypeId: id, onPortal: false });
+  // The admin puts it in a portal group in Jira.
+  fakes.jira.requestTypes.find((t) => t.id === id).groupIds = ['1'];
+  fakes.jira.requests = [];
+  assert.deepEqual(await call(floorHandler, 'requestTypeStatus'), { requestTypeId: id, onPortal: true });
+  // One read of that type, as the person on the page, and nothing changed.
+  assert.deepEqual(fakes.jira.requests.map((r) => [r.as, r.method, r.path]), [['user', 'GET', `/rest/servicedeskapi/servicedesk/7/requesttype/${id}`]]);
+  assert.equal((await storage.getConfig()).requestTypeId, id);
+});
+
+test('when the request type cannot be read, the page is told it does not know', T, async () => {
+  fakes.reset();
+  // A project whose desk was not found at set-up is looked up by its key.
+  await storage.setConfig({ projectId: '10000', projectKey: 'PF', serviceDeskId: null, requestTypeId: '5' });
+  fakes.jira.requests = [];
+  assert.deepEqual(await call(floorHandler, 'requestTypeStatus'), { requestTypeId: '5', onPortal: true });
+  assert.equal(fakes.jira.requests[0].path, '/rest/servicedeskapi/servicedesk/PF/requesttype/5');
+  // Deleted in Jira since set-up.
+  await storage.setConfig({ requestTypeId: '404' });
+  assert.deepEqual(await call(floorHandler, 'requestTypeStatus'), { requestTypeId: '404', onPortal: null });
+  // Not allowed to see it.
+  await storage.setConfig({ serviceDeskId: '7', requestTypeId: '5' });
+  fakes.jira.override = ({ url }) => (url.pathname.endsWith('/requesttype/5') ? { status: 403, body: { errorMessages: ['no'] } } : undefined);
+  assert.deepEqual(await call(floorHandler, 'requestTypeStatus'), { requestTypeId: '5', onPortal: null });
+  fakes.jira.override = null;
+  fakes.jira.noUser = true;
+  assert.deepEqual(await call(floorHandler, 'requestTypeStatus'), { requestTypeId: '5', onPortal: null });
+});
+
 test('a portal type that already needs only a summary is used when adding one is refused', T, async () => {
   fakes.reset();
   fakes.jira.projects = [{ id: '10000', key: 'PF', name: 'Produce Floor' }];

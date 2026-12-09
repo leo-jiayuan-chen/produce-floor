@@ -3,6 +3,7 @@
 
 import { invoke, router, rovo, view } from '@forge/bridge';
 import { AGENT_KEY, APP_NAME } from '../../shared/brand.js';
+import { afterPortalCheck, waitsForPortal } from '../../shared/setup-note.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -299,7 +300,7 @@ function setupNote(p) {
   const portal = portalPath(p);
   return `<div class="pj-done">
       <div class="pj-done-t">
-        <p>${icon('i-ok')}<span><b>${esc(p.name)} (${esc(p.key)}) is ${s.created ? 'set up' : 'connected'}.</b>${rt?.id ? ` Floor reports go to the request type <b>${esc(rt.name)}</b>.` : ''}</span></p>
+        <p>${icon('i-ok')}<span><b>${esc(p.name)} (${esc(p.key)}) is ${s.created ? 'set up' : 'connected'}.</b>${rt?.id ? ` Floor reports go to the request type <b>${esc(rt.name)}</b>${rt.onPortal ? ', which is on the customer portal' : ''}.` : ''}</span></p>
         ${portal ? `<p class="pj-link"><span>Customer portal:</span><button type="button" class="lnk" data-act="open" data-url="${esc(portal)}">${esc(sitePath(portal))}</button></p>` : ''}
         ${rt?.note ? `<p class="pj-next"><b>Next step:</b> <span>${esc(rt.note)}</span> <button type="button" class="lnk" data-act="open" data-url="${esc(requestTypesPath(p, rt.unassigned))}">Open request types</button></p>` : ''}
       </div>
@@ -359,11 +360,30 @@ function renderSetup() {
   }
 }
 
-/** Set up or connect a project; it can take about 20 seconds, so say so. */
+// The next step asks for the request type on the portal, which is done in
+// Jira. Look whether it is done when the page opens, when someone comes back
+// to it (the note's link opens Jira in another tab) and each minute, at most
+// every 15 seconds and only while the note waits for it.
+let portalCheckAt = 0;
+async function recheckPortal() {
+  if (!waitsForPortal(UI.setupDone, D?.project) || Date.now() - portalCheckAt < 15_000) return;
+  portalCheckAt = Date.now();
+  const res = await call('requestTypeStatus');
+  if (res.error) return;
+  // Read the note again: it may have been dismissed or replaced meanwhile.
+  const next = afterPortalCheck(UI.setupDone, res);
+  if (next === UI.setupDone) return;
+  saveSetupNote(next);
+  announce(`"${next.requestType.name}" is on the customer portal now.`);
+  // Redrawing the set-up form would drop what is being typed into it.
+  if (!UI.setupOpen && !UI.setupBusy) renderSetup();
+}
+
+/** Set up or connect a project; it can take about a minute, so say so. */
 async function setUpProject(kind, payload) {
   if (UI.busy) return;
   if (kind === 'create') UI.setupDraft = { name: payload.name, key: payload.key };
-  UI.setupBusy = kind === 'create' ? 'Creating the service project... This takes about 20 seconds.' : 'Connecting the project...';
+  UI.setupBusy = kind === 'create' ? 'Creating the service project... This takes up to a minute.' : 'Connecting the project...';
   announce(UI.setupBusy);
   renderSetup();
   const res = await act(null, kind === 'create' ? 'createProject' : 'useProject', payload);
@@ -1036,6 +1056,7 @@ function quiet() {
 // Each minute: one tiny read to see whether anything changed; the whole floor
 // is read again only then, or every five minutes so due times stay right.
 setInterval(async () => {
+  recheckPortal();
   if (!quiet()) return;
   if (Date.now() - SEEN.at < 5 * 60_000 && SEEN.rev !== null) {
     const r = await call('floorRev');
@@ -1046,6 +1067,7 @@ setInterval(async () => {
 // Back on the tab: reload only if it has been a while or something changed.
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden) return;
+  recheckPortal();
   if (Date.now() - SEEN.at < 60_000) return;
   const r = await call('floorRev');
   if (!r.error && r.rev === SEEN.rev && Date.now() - SEEN.at < 5 * 60_000) return;
@@ -1064,6 +1086,7 @@ async function boot() {
   D = adapt(res.floor);
   ME = res.me ?? ME;
   renderAll();
+  recheckPortal();
 }
 view.getContext().then((c) => { UI.siteUrl = c?.siteUrl ?? null; if (D && UI.setupDone) renderSetup(); }).catch(() => {});
 rovo.isEnabled().then((on) => { UI.rovo = !!on; if (D) { renderHandover(); renderPanel(UI.selected); } }).catch(() => {});

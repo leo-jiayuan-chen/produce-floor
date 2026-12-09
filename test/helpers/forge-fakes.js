@@ -235,6 +235,12 @@ function createJira() {
         return ok(view(t));
       }
     }
+    if ((m = /^\/rest\/servicedeskapi\/servicedesk\/([^/]+)\/requesttype\/([^/]+)$/.exec(p)) && method === 'GET') {
+      const t = jira.requestTypes.find((x) => x.id === m[2]);
+      if (!t) return err(404, 'no such request type');
+      const { fields, ...view } = t;
+      return ok(view);
+    }
     if ((m = /^\/rest\/servicedeskapi\/servicedesk\/([^/]+)\/requesttype\/([^/]+)\/field$/.exec(p))) {
       const t = jira.requestTypes.find((x) => x.id === m[2]);
       return t ? ok({ canRaiseOnBehalfOf: true, requestTypeFields: t.fields.map((f) => ({ ...f, name: f.fieldId, visible: true })) }) : err(404);

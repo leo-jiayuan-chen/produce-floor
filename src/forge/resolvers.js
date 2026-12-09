@@ -3,7 +3,7 @@
 
 import * as resolverModule from '@forge/resolver';
 import { applyBatchDecision, applyReportDecision } from './decide.js';
-import { createServiceProject, getProject, listServiceDesks, myPermissions, myself, serviceDeskIdOf } from './jira.js';
+import { createServiceProject, getProject, getRequestType, listServiceDesks, myPermissions, myself, serviceDeskIdOf } from './jira.js';
 import { panelShows } from './panel.js';
 import { floorRequestType } from './requesttype.js';
 import { getConfig, getRev, loadCatalog, loadDemoStore, loadState, reloadStaleDemo, setConfig } from './storage.js';
@@ -140,6 +140,25 @@ async function setUpRequestType(serviceDeskId) {
     return { id: null, note: `Could not check the portal's request types: ${e.message}` };
   }
 }
+
+/**
+ * Whether the request type set-up picked is on the customer portal now. Jira
+ * leaves a new one off the portal and the admin adds it by hand, so the
+ * set-up note asks this to know when its next step is done. Read as the
+ * person on the page; onPortal is null when that cannot be told.
+ */
+floor.define('requestTypeStatus', safe('requestTypeStatus', async () => {
+  const { serviceDeskId, projectKey, requestTypeId } = await getConfig();
+  const desk = serviceDeskId ?? projectKey;
+  if (!desk || !requestTypeId) return { requestTypeId: requestTypeId ?? null, onPortal: null };
+  try {
+    const type = await getRequestType(desk, requestTypeId, 'user');
+    return { requestTypeId, onPortal: type.groupIds.length > 0 };
+  } catch (e) {
+    console.warn(`Request type check skipped: ${e.message}`);
+    return { requestTypeId, onPortal: null };
+  }
+}));
 
 floor.define('linkMe', safe('linkMe', async ({ staffId }, ctx) => {
   const state = await loadState();
