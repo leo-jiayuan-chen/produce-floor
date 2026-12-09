@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { closedWithoutWork, reopenedReport } from '../src/forge/trigger.js';
+import { closedWithoutWork, reopenedReport, triageLabels } from '../src/forge/trigger.js';
 import { unlinkDemo } from '../src/forge/storage.js';
 import { intakeReport } from '../src/forge/intake.js';
 import { createDemoStore } from '../src/domain/seed.js';
@@ -47,4 +47,14 @@ test('a request completed by a reply hours later is triaged as of the reply, but
   assert.ok(Date.parse(late.dueAt) > Date.parse(replied), `due ${late.dueAt} is before the reply`);
   const asIf = intakeReport({ id: 'PF-9', createdAt: raised, fields }, state);
   assert.ok(Date.parse(asIf.dueAt) < Date.parse(replied));
+});
+
+test('labels name the type, zone and product, short and in the characters Jira takes', () => {
+  assert.deepEqual(triageLabels({ type: 'damaged', zoneId: 'z-berries', productId: 'strawberry' }), ['pf-damaged', 'pf-zone-berries', 'pf-strawberry']);
+  assert.deepEqual(triageLabels({ type: 'hazard', zoneId: 'z-ground' }), ['pf-hazard', 'pf-zone-ground']);
+  assert.deepEqual(triageLabels({ type: 'gap', zoneId: 'z-citrus', productId: 'Baby Spinach (bag)!' }), ['pf-gap', 'pf-zone-citrus', 'pf-baby-spinach-bag']);
+  const long = triageLabels({ type: 'price', zoneId: 'z-entrance', productId: 'x'.repeat(300) })[2];
+  assert.ok(long.length <= 43, long);
+  assert.deepEqual(triageLabels({ type: 'gap', zoneId: 'z-citrus', productId: '***' }), ['pf-gap', 'pf-zone-citrus']);
+  for (const l of triageLabels({ type: 'damaged', zoneId: 'z-tomato', productId: 'cherry-tomato' })) assert.match(l, /^pf-[a-z0-9-]+$/);
 });

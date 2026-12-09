@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDemoStore } from '../src/domain/seed.js';
-import { adfToText, askForInfoComment, clockTime, decisionComment, JIRA_PRIORITY, triageComment } from '../src/forge/adf.js';
+import { adfToText, askForInfoComment, clockTime, decisionComment, JIRA_PRIORITY, readFromText, triageComment, triageReply } from '../src/forge/adf.js';
 import { SAMPLE_FIELDS, sampleReports } from '../src/forge/samples.js';
 
 const NOW = '2026-12-02T03:15:00.000Z';
@@ -84,4 +84,51 @@ test('priorities map to the Jira priority names', () => {
 test('headings end their line like paragraphs', () => {
   const doc = { type: 'doc', content: [{ type: 'heading', content: [{ type: 'text', text: 'Strawberries' }] }, { type: 'paragraph', content: [{ type: 'text', text: '6 punnets' }] }] };
   assert.equal(adfToText(doc), 'Strawberries\n6 punnets\n');
+});
+
+// What a judge sees in Jira: the read-from-text line and the reply to the reporter.
+
+test('a report read from the text says what was understood, in one line', () => {
+  const catalog = { products: data.products, zones: data.zones };
+  assert.equal(readFromText({ type: 'damaged', productId: 'strawberry', zoneId: 'z-berries', qty: 6, grade: 'C' }, catalog),
+    '6 punnets · Strawberries 250 g · Chilled Berries & Cherries · damaged, grade C');
+  assert.equal(readFromText({ type: 'damaged', productId: 'lemon', zoneId: 'z-citrus', qty: 4, grade: 'B' }, catalog),
+    '4 each · Lemons · Citrus & Kiwifruit · damaged, grade B');
+  assert.equal(readFromText({ type: 'gap', productId: 'lemon', zoneId: 'z-citrus', facingsEmpty: 2 }, catalog), 'Lemons · Citrus & Kiwifruit · empty shelf, 2 facings');
+  assert.equal(readFromText({ type: 'gap', productId: 'lemon', zoneId: 'z-citrus' }, catalog), 'Lemons · Citrus & Kiwifruit · empty shelf');
+  assert.equal(readFromText({ type: 'price', productId: 'lemon', zoneId: 'z-citrus', issue: 'missing' }, catalog), 'Lemons · Citrus & Kiwifruit · price tag, no tag');
+  assert.equal(readFromText({ type: 'hazard', zoneId: 'z-tropical', kind: 'wet_floor' }, catalog), 'Bananas & Tropical · hazard, wet floor');
+  assert.equal(readFromText({ type: 'hazard', zoneId: 'z-tropical', kind: 'other' }, catalog), 'Bananas & Tropical · hazard');
+
+  const straw = samples.find((r) => r.productId === 'strawberry');
+  const ctx = { store: data.store, staff: data.staff, suggestion: 'Dump', assignedInJira: false, ...catalog };
+  const line = /Read from your text: 6 punnets · Strawberries 250 g · Chilled Berries & Cherries · damaged, grade C\n/;
+  assert.match(flat(triageComment({ ...straw, parsedFrom: 'text' }, ctx)), line);
+  assert.match(flat(triageComment({ ...straw, parsedFrom: 'text+reply' }, ctx)), line);
+  // Second line, under the priority.
+  assert.match(flat(triageComment({ ...straw, parsedFrom: 'text' }, ctx)).split('\n')[1], /^Read from your text: /);
+  for (const parsedFrom of ['panel', 'panel+text', undefined]) {
+    assert.doesNotMatch(flat(triageComment({ ...straw, parsedFrom }, ctx)), /Read from your text/, String(parsedFrom));
+  }
+});
+
+test('the reply names who has it and by when, or when the next shift starts', () => {
+  const ctx = (now) => ({ store: data.store, staff: data.staff, shifts: data.shifts, now });
+  const says = (report, now = NOW) => flat(triageReply(report, ctx(now))).trim();
+  const damaged = { type: 'damaged', assigneeId: 'S05' };
+  assert.equal(says({ ...damaged, dueAt: '2026-12-02T03:45:00.000Z' }), 'Thanks. Aisha has this and will sort it by 14:45.');
+  assert.equal(says({ ...damaged, dueAt: '2026-12-02T19:20:00.000Z' }), 'Thanks. Aisha has this and will sort it by 06:20 tomorrow.');
+  assert.equal(says({ ...damaged, dueAt: '2026-12-04T19:20:00.000Z' }), 'Thanks. Aisha has this and will sort it by 06:20 on Sat.');
+  assert.equal(says({ type: 'hazard', assigneeId: 'S03', dueAt: '2026-12-02T03:25:00.000Z' }), 'Thanks. Mia is on the way; please keep people clear until then.');
+  // Nobody on: Thu 05:00, between the night fill and the early shift; Sat 23:00, before Sunday's 07:00 start.
+  assert.equal(says({ type: 'gap', assigneeId: null, dueAt: 'x' }, '2026-12-02T18:00:00.000Z'),
+    'Thanks. Nobody is on shift right now. The next shift starts at 06:00 and will pick this up.');
+  assert.equal(says({ type: 'hazard', assigneeId: null, dueAt: 'x' }, '2026-12-05T12:00:00.000Z'),
+    'Thanks. Nobody is on shift right now; the next shift starts at 07:00 tomorrow. Please keep people clear until then.');
+  // No roster at all: nothing worth saying.
+  assert.equal(triageReply({ type: 'gap', assigneeId: null }, { store: data.store, staff: data.staff, shifts: [], now: NOW }), null);
+  // Plain words only.
+  for (const t of [says({ ...damaged, dueAt: '2026-12-02T03:45:00.000Z' }), says({ type: 'hazard', assigneeId: null }, '2026-12-05T12:00:00.000Z')]) {
+    assert.doesNotMatch(t, /—|–/);
+  }
 });

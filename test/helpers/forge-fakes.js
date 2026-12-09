@@ -63,6 +63,17 @@ function createJira() {
     noUser: false,
     /** Priority must be set with overrideScreenSecurity. */
     priorityOffScreen: false,
+    /** The issue type has no Labels field: adding labels is refused with a 400. */
+    labelsOffScreen: false,
+    /** Issue link types, as GET /issueLinkType lists them. */
+    linkTypes: [
+      { id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' },
+      { id: '10001', name: 'Cloners', inward: 'is cloned by', outward: 'clones' },
+      { id: '10002', name: 'Duplicate', inward: 'is duplicated by', outward: 'duplicates' },
+      { id: '10003', name: 'Relates', inward: 'relates to', outward: 'relates to' },
+    ],
+    /** Links made: { typeId, inward, outward } with the keys of the request's inwardIssue and outwardIssue. */
+    links: [],
     projects: [],
     desks: [],
     projectPageSize: 50,
@@ -103,10 +114,24 @@ function createJira() {
       transitioned: [],
       priority: null,
       assignee: null,
+      labels: [],
     };
     jira.issues.set(key, issue);
     return issue;
   };
+
+  /**
+   * Links on an issue as Jira shows them ("duplicates PF-1"). The request's
+   * inwardIssue is the link's source: it shows the type's outward words, and
+   * the other issue shows the inward words (the optional comment also lands
+   * on the inwardIssue, JRACLOUD-98338).
+   */
+  jira.linksOf = (key) => jira.links.flatMap((l) => {
+    const type = jira.linkTypes.find((t) => t.id === l.typeId);
+    if (l.inward === key) return [`${type.outward} ${l.outward}`];
+    if (l.outward === key) return [`${type.inward} ${l.inward}`];
+    return [];
+  });
 
   jira.setStatus = (key, status, category, resolution = null) => {
     const f = jira.issues.get(key).fields;
@@ -126,7 +151,12 @@ function createJira() {
       if (!issue) return err(404);
       if (method === 'GET') return ok({ id: issue.id, key: issue.key, fields: issue.fields });
       if (method === 'PUT') {
-        if (jira.priorityOffScreen && q.get('overrideScreenSecurity') !== 'true') return err(400, 'Field priority cannot be set');
+        if (jira.priorityOffScreen && body?.fields?.priority && q.get('overrideScreenSecurity') !== 'true') return err(400, 'Field priority cannot be set');
+        if (body?.update?.labels) {
+          // As Jira answers when the issue type has no Labels field; overrideScreenSecurity no longer helps.
+          if (jira.labelsOffScreen) return { status: 400, body: { errorMessages: [], errors: { labels: "Field 'labels' cannot be set. It is not on the appropriate screen, or unknown." } } };
+          for (const op of body.update.labels) if (op.add && !issue.labels.includes(op.add)) issue.labels.push(op.add);
+        }
         if (body?.fields?.priority) issue.priority = body.fields.priority.id;
         return ok(null, 204);
       }
@@ -163,6 +193,15 @@ function createJira() {
       return ok(null, 204);
     }
     if (p === '/rest/api/3/priority/search') return ok({ values: jira.priorities, isLast: true });
+    if (p === '/rest/api/3/issueLinkType' && method === 'GET') return ok({ issueLinkTypes: jira.linkTypes });
+    if (p === '/rest/api/3/issueLink' && method === 'POST') {
+      const type = jira.linkTypes.find((t) => t.id === body.type?.id || t.name === body.type?.name);
+      const inward = body.inwardIssue?.key;
+      const outward = body.outwardIssue?.key;
+      if (!type || !jira.issues.has(inward) || !jira.issues.has(outward)) return err(404, 'no such link type or issue');
+      jira.links.push({ typeId: type.id, inward, outward });
+      return ok(null, 201);
+    }
     if (p === '/rest/api/3/mypermissions') {
       const known = (v) => v && v !== 'undefined' && v !== 'null';
       if (!known(q.get('issueKey')) && !/^\d+$/.test(q.get('projectId') ?? '')) return err(400, 'issueKey or a numeric projectId needed');

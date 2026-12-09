@@ -5,10 +5,10 @@
 //                reopened in Jira, it opens here again unless stock was booked
 //   deleted   -> the report leaves the floor without booking anything
 
-import { adfToText, askForInfoComment, decisionComment, JIRA_PRIORITY, reopenedBookedComment, triageComment } from './adf.js';
+import { adfToText, askForInfoComment, decisionComment, JIRA_PRIORITY, reopenedBookedComment, triageComment, triageReply } from './adf.js';
 import { intakeReport } from './intake.js';
 import {
-  addComment, assignIssue, findPanelValue, getComment, getIssue, getIssueProperty, setIssueProperty, setPriority, TRIAGE_PROPERTY,
+  addComment, addLabels, assignIssue, findPanelValue, getComment, getIssue, getIssueProperty, linkDuplicate, setIssueProperty, setPriority, TRIAGE_PROPERTY,
 } from './jira.js';
 import { actingStaffId, DECISION_LABELS, decideReport, reportDecisions } from './ops.js';
 import { reportFromRequest } from './parse.js';
@@ -138,7 +138,21 @@ async function triageIssue(key, config, { panel, replies = [], asked = null }) {
   await writeTriage(key, report, fresh, config);
 }
 
-/** Priority, assignee, triage property and the internal note, each on its own. */
+/** Labels for a triaged request: type, zone and product, such as pf-damaged, pf-zone-berries, pf-strawberry. */
+export function triageLabels(report) {
+  const slug = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  return [
+    report.type ? `pf-${slug(report.type)}` : '',
+    report.zoneId ? `pf-zone-${slug(String(report.zoneId).replace(/^z-/, ''))}` : '',
+    report.productId ? `pf-${slug(report.productId)}` : '',
+  ].filter((l) => l && !l.endsWith('-'));
+}
+
+/**
+ * Priority, assignee, labels, triage property and the internal note, each on
+ * its own; then the duplicate link and the public reply. A failure in any of
+ * them is recorded on the report and the rest carry on.
+ */
 async function writeTriage(key, report, state, config) {
   const accountId = report.assigneeId ? config.staffAccounts?.[report.assigneeId] : null;
   const suggestion = reportDecisions(state, report)[0]?.label ?? 'Check it';
@@ -147,6 +161,8 @@ async function writeTriage(key, report, state, config) {
     ['property', () => setIssueProperty(key, TRIAGE_PROPERTY, propertyValue(report, suggestion))],
     ['priority', () => setPriority(key, JIRA_PRIORITY[report.priority])],
     ['assignee', () => (accountId ? assignIssue(key, accountId) : Promise.resolve('skipped'))],
+    // One try: a project whose issue type has no Labels field refuses them, and triage goes on without.
+    ['labels', () => addLabels(key, triageLabels(report))],
   ];
   const results = await Promise.allSettled(steps.map(([, fn]) => fn()));
   steps.forEach(([name], i) => {
@@ -154,17 +170,72 @@ async function writeTriage(key, report, state, config) {
   });
   const assignedInJira = Boolean(accountId) && jira.assignee === 'ok';
   try {
-    await addComment(key, triageComment(report, { store: state.store, staff: state.staff, suggestion, assignedInJira }));
+    await addComment(key, triageComment(report, {
+      store: state.store, staff: state.staff, suggestion, assignedInJira, products: state.products, zones: state.zones,
+    }));
     jira.comment = 'ok';
   } catch (e) {
     jira.comment = e.message;
   }
+  Object.assign(jira, await followUp(key, report, state));
   // The request may have been closed or deleted while Jira was being written: keep that.
   await withLock(reportLock(key), async () => {
     const current = (await getReport(key)) ?? report;
     await saveReport({ ...current, jira });
   });
   console.log(`${key}: ${report.type} ${report.priority} via ${report.parsedFrom}; jira ${JSON.stringify(jira)}`);
+}
+
+/**
+ * The duplicate link (when the original is a Jira request too) and the public
+ * reply to the reporter. Both go out at most once: the report is marked
+ * first, so a run that starts again after a timeout does not send them twice.
+ */
+async function followUp(key, report, state) {
+  const original = report.duplicateOf ? state.reports.find((r) => r.id === report.duplicateOf) : null;
+  const linkTo = original?.issueKey ?? null;
+  const out = {};
+  if (report.followUpAt) {
+    if (linkTo) out.link = 'tried before';
+    out.reply = 'tried before';
+    return out;
+  }
+  let marked;
+  try {
+    marked = await withLock(reportLock(key), async () => {
+      const current = await getReport(key);
+      if (!current || current.followUpAt) return false;
+      await saveReport({ ...current, followUpAt: new Date().toISOString() });
+      return true;
+    });
+  } catch (e) {
+    marked = false;
+    console.warn(`${key}: no link or reply: ${e.message}`);
+  }
+  if (!marked) {
+    out.reply = 'skipped';
+    return out;
+  }
+  if (linkTo) {
+    try {
+      await linkDuplicate(key, linkTo);
+      out.link = 'ok';
+    } catch (e) {
+      out.link = e.message;
+    }
+  }
+  const reply = triageReply(report, { store: state.store, staff: state.staff, shifts: state.shifts, now: new Date() });
+  if (!reply) {
+    out.reply = 'none';
+    return out;
+  }
+  try {
+    await addComment(key, reply, { internal: false });
+    out.reply = 'ok';
+  } catch (e) {
+    out.reply = e.message;
+  }
+  return out;
 }
 
 function propertyValue(report, suggestion) {

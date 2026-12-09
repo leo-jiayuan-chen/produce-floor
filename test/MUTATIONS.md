@@ -399,3 +399,62 @@ Not covered:
   `priorityIdByName`'s fallback to the old priority list, `loadDemo`,
   `loadCatalog`, `lifecycle.js`, `layout.js`, `intake.js`, `samples.js` and
   the front ends under `static/` (still no unit tests).
+
+## Round 3 (Jira visibility)
+
+12/9. Rows 215-244 change the code that makes triage show in Jira itself:
+labels on the request (`triageLabels`, `addLabels`), the "Read from your
+text" line of the internal note (`readFromText`), the short public reply to
+the reporter (`triageReply`, `followUp`) and the duplicate link
+(`linkDuplicate`). Same method as round 2: one change at a time, the
+`forge-*` tests run with it in place, the file restored. 29 of 30 were
+killed on the first run; 233 survived and got a test, and a second run
+confirmed the kill. The whole suite is now 347 tests.
+
+| # | File | Mutation | Change | Killed by | Result |
+|---|------|----------|--------|-----------|--------|
+| 215 | `forge/adf.js` | Read-from-text line on every note | `String(report.parsedFrom ?? '').startsWith('text')` → `true` | a report read from the text says what was understood, in one line; a request with the panel filled in is triaged once and written back to Jira | killed (2 failing) |
+| 216 | `forge/adf.js` | Read-from-text line never shown | `String(report.parsedFrom ?? '').startsWith('text')` → `false` | a report read from the text says what was understood, in one line (+2 more) | killed (3 failing) |
+| 217 | `forge/adf.js` | Items sold each shown as a bare number | `product?.unit === 'each' \|\| !product ?` → `!product ?` | a report read from the text says what was understood, in one line | killed (1 failing) |
+| 218 | `forge/adf.js` | Facings never plural | `` facing${report.facingsEmpty === 1 ? '' : 's'}` `` → `` facing` `` | a report read from the text says what was understood, in one line | killed (1 failing) |
+| 219 | `forge/adf.js` | Price tag problem not named | `` `price tag, ${TAG_WORDS[report.issue] ?? 'wrong'}` `` → `'price tag'` | a report read from the text says what was understood, in one line | killed (1 failing) |
+| 220 | `forge/adf.js` | Unknown hazard kind printed | `HAZARD_WORDS[report.kind] ? … : 'hazard'` → `` `hazard, ${HAZARD_WORDS[report.kind]}` `` | a report read from the text says what was understood, in one line | killed (1 failing) |
+| 221 | `forge/adf.js` | Due today read as another day | `if (days <= 0) return time;` → `if (days < 0) return time;` | the reply names who has it and by when, or when the next shift starts (+3 more) | killed (4 failing) |
+| 222 | `forge/adf.js` | Tomorrow not said | `if (days === 1)` → `if (days === 2)` | the reply names who has it and by when, or when the next shift starts | killed (1 failing) |
+| 223 | `forge/adf.js` | Hazard reply like any other | `const hazard = report.type === 'hazard';` → `const hazard = false;` | the reply names who has it and by when, …; a request read from its text says what was understood, … | killed (2 failing) |
+| 224 | `forge/adf.js` | Reply uses the full name | `member.name.split(' ')[0]` → `member.name` | the reply names who has it and by when, … (+2 more) | killed (3 failing) |
+| 225 | `forge/adf.js` | No-roster guard removed | `if (!next) return null;` → (deleted) | the reply names who has it and by when, …; with nobody on shift the reply says when the next shift starts; with no roster at all there is no reply | killed (2 failing) |
+| 226 | `forge/trigger.js` | Zone label keeps the z- prefix | `.replace(/^z-/, '')` → (deleted) | a triaged request is labelled with its type, zone and product; labels name the type, zone and product, … | killed (2 failing) |
+| 227 | `forge/trigger.js` | Label length not capped | `.slice(0, 40)` → (deleted) | labels name the type, zone and product, short and in the characters Jira takes | killed (1 failing) |
+| 228 | `forge/trigger.js` | Empty slug kept as `pf-` | `.filter((l) => l && !l.endsWith('-'))` → `.filter((l) => l)` | labels name the type, zone and product, short and in the characters Jira takes | killed (1 failing) |
+| 229 | `forge/trigger.js` | No labels | `['labels', () => addLabels(key, triageLabels(report))],` → (deleted) | a triaged request is labelled with its type, zone and product (+2 more) | killed (3 failing) |
+| 230 | `forge/trigger.js` | Catalog not passed to the note | `products: state.products, zones: state.zones,` → (deleted) | a request missing details asks the reporter once, …; a request read from its text says what was understood, … | killed (2 failing) |
+| 231 | `forge/trigger.js` | No link or reply | `Object.assign(jira, await followUp(key, report, state));` → (deleted) | 10 flow tests | killed (10 failing) |
+| 232 | `forge/trigger.js` | Rerun guard on the report removed | `if (report.followUpAt) {` → `if (false) {` | a run that starts again after a timeout sends no second reply and no second link | killed (1 failing) |
+| 233 | `forge/trigger.js` | Mark ignores an earlier mark | `if (!current \|\| current.followUpAt) return false;` → `if (!current) return false;` | a run that finds the report already marked by another run sends no reply | killed (1 failing; test added after this survived the first run) |
+| 234 | `forge/trigger.js` | Unmarked report still gets link and reply | `out.reply = 'skipped'; ⏎ return out;` → `out.reply = 'skipped';` | if the report cannot be marked first, no link or reply goes out at all | killed (1 failing) |
+| 235 | `forge/trigger.js` | Demo originals linked | `original?.issueKey ?? null` → `original?.id ?? null` | a duplicate of a demo report, which has no Jira request, gets no link | killed (1 failing) |
+| 236 | `forge/trigger.js` | Link call dropped | `await linkDuplicate(key, linkTo);` → (deleted) | a duplicate of another Jira request is linked as its duplicate (+2 more) | killed (3 failing) |
+| 237 | `forge/trigger.js` | Reply posted as internal | `addComment(key, reply, { internal: false })` → `addComment(key, reply)` | 8 flow tests | killed (8 failing) |
+| 238 | `forge/trigger.js` | Empty reply posted | `if (!reply) {` → `if (false) {` | with nobody on shift the reply says when the next shift starts; with no roster at all there is no reply | killed (1 failing) |
+| 239 | `forge/jira.js` | Link the wrong way round | `inwardIssue: { key }, outwardIssue: { key: originalKey }` → keys swapped | a duplicate of another Jira request is linked as its duplicate | killed (1 failing) |
+| 240 | `forge/jira.js` | Link type found only by its words | `String(t.name).toLowerCase() === 'duplicate' \|\|` → (deleted) | a duplicate of another Jira request is linked as its duplicate | killed (1 failing) |
+| 241 | `forge/jira.js` | Link type found only by its name | `\|\| /duplicat/i.test(String(t.outward ?? ''))` → (deleted) | a duplicate of another Jira request is linked as its duplicate | killed (1 failing) |
+| 242 | `forge/jira.js` | Missing link type not reported | `if (!found) throw new JiraError(…)` → (deleted) | a link Jira refuses is tried once, and the reply still goes out | killed (1 failing) |
+| 243 | `forge/jira.js` | Labels not added | `labels.map((add) => ({ add }))` → `labels.map((add) => ({ set: add }))` | a triaged request is labelled with its type, zone and product | killed (1 failing) |
+| 244 | `forge/jira.js` | Labels notify watchers | `` route`/rest/api/3/issue/${key}?notifyUsers=false` `` → without `notifyUsers=false` (in `addLabels`) | a triaged request is labelled with its type, zone and product | killed (1 failing) |
+
+What the fakes cannot show:
+
+- How the real project answers a label edit. Atlassian dropped the screen
+  check for API edits in October 2025 and `overrideScreenSecurity` has had
+  no effect since January 2026 (developer community announcement,
+  "Deprecation of override screen security"), so `addLabels` sends one plain
+  edit. A field missing from the issue type's fields can still be refused;
+  the fake answers that case with the 400 Jira used to send for a field off
+  the screen. Not checked on the live site.
+- Which way round Jira stores a link made through `POST /issueLink`. The
+  code and the fake both take the request's `inwardIssue` as the issue that
+  "duplicates" the other: the docs call it the "from" issue for the link's
+  comment, and JRACLOUD-98338 says that comment lands on the inwardIssue.
+  Not checked on the live site.

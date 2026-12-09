@@ -133,6 +133,37 @@ export function assignIssue(key, accountId) {
 }
 
 /**
+ * Add labels, keeping any already there. One call: since Jira dropped the
+ * screen check for API edits (Oct 2025), overrideScreenSecurity does nothing,
+ * so a project whose issue type has no Labels field still refuses them.
+ */
+export function addLabels(key, labels) {
+  return call('Add labels', route`/rest/api/3/issue/${key}?notifyUsers=false`, {
+    method: 'PUT',
+    body: { update: { labels: labels.map((add) => ({ add })) } },
+  });
+}
+
+/** The site's duplicate link type (usually "Duplicate": duplicates / is duplicated by). */
+async function duplicateLinkType() {
+  const out = await call('List link types', route`/rest/api/3/issueLinkType`);
+  const types = out?.issueLinkTypes ?? [];
+  const found = types.find((t) => String(t.name).toLowerCase() === 'duplicate' || /duplicat/i.test(String(t.outward ?? '')));
+  if (!found) throw new JiraError('Link duplicate', 404, 'no Duplicate link type on this site');
+  return found;
+}
+
+/** Link `key` as a duplicate of `originalKey`, so `key` "duplicates" `originalKey`. */
+export async function linkDuplicate(key, originalKey) {
+  const type = await duplicateLinkType();
+  // Jira puts the type's outward words ("duplicates") on the inwardIssue of this request.
+  return call('Link duplicate', route`/rest/api/3/issueLink`, {
+    method: 'POST',
+    body: { type: { id: String(type.id) }, inwardIssue: { key }, outwardIssue: { key: originalKey } },
+  });
+}
+
+/**
  * Move the issue to a Done status. Some service project workflows have no
  * direct way there from the first status (To Do -> In Progress -> Done), so
  * it takes up to three steps through in-progress statuses. Returns the Done

@@ -64,8 +64,11 @@ request forms. Once it is connected, it appears only on that project's portal.
    the ones that come with a project template may ask for fields of their own.
 3. Open the same request in the project's queue in Jira (the agent view).
    Within a few seconds it has a priority (P1 to P4 map to Highest, High,
-   Medium and Low), an internal note with the suggested action and the money
-   at risk, and an assignee if you linked yourself in step 5 of the set-up.
+   Medium and Low), labels for the type, zone and product (such as
+   `pf-damaged`, `pf-zone-berries`, `pf-strawberry`), an internal note with
+   the suggested action and the money at risk, a short reply to the reporter
+   saying who has it and by when, and an assignee if you linked yourself in
+   step 5 of the set-up.
    Work goes to whoever is rostered at the store's local time (Sydney). The
    demo roster has a night fill from 22:00 to 04:00 Sunday to Friday; when
    nobody is on, the clock waits for the next shift, and the note says so.
@@ -78,10 +81,12 @@ Also worth trying:
 - Report the same damaged product twice within two hours (an empty shelf:
   within four hours). The second one is tagged as a possible duplicate, its
   stock is not counted twice, and its note says the first report covers it.
+  In Jira the second request is linked to the first as a duplicate.
 - Send a request without touching the panel, with only a summary such as
   "6 punnets of strawberries mouldy in berries". The app reads it from the
-  text. With something missing, for example just "strawberries mouldy", it
-  asks the reporter for the quantity in a comment.
+  text, and the note says what it read. With something missing, for example
+  just "strawberries mouldy", it asks the reporter for the quantity in a
+  comment.
 
 ### 2. Work the floor
 
@@ -154,11 +159,11 @@ The app asks for these scopes in `manifest.yml`:
 
 - `storage:app`: keeps the demo store, floor reports, roster links, the
   markdown and shrink ledger and the app's settings in Forge storage.
-- `read:jira-work`: reads new requests, their comments and the connected
-  project, to triage them.
-- `write:jira-work`: sets the priority and assignee, adds the triage and
-  decision notes, stores the triage on the request and closes it when the
-  work is done.
+- `read:jira-work`: reads new requests, their comments, the connected
+  project and the site's issue link types, to triage them.
+- `write:jira-work`: sets the priority, assignee and labels, adds the triage
+  and decision notes and the reply to the reporter, links duplicate requests,
+  stores the triage on the request and closes it when the work is done.
 - `read:jira-user`: reads who is signed in and who can be assigned in the
   project, so work goes to the right person.
 - `manage:jira-configuration`: creates the service project in set-up.
