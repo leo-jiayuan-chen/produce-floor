@@ -47,13 +47,17 @@ test('a lock is held while the work runs, expires on its own, and is let go afte
 });
 
 test('a store built from an older seed version is rebuilt on first read, and its history cleared away', T, async () => {
-  fakes.reset();
-  await fakes.kvs.kvs.set('pd:meta', { version: 2, gen: 'old', chunks: 1 });
-  await fakes.kvs.kvs.set('pd:hist:old:0', JSON.stringify({ store: {}, zones: [], products: [], staff: [], shifts: [], reports: [], ledger: [] }));
-  const state = await storage.loadState({ now: NOW });
-  assert.notEqual(state.meta.version, 2);
-  assert.ok(state.products.length > 0);
-  assert.equal(fakes.kvs.data.has('pd:hist:old:0'), false);
+  // Version 3 kept the history as plain JSON; reading it as packed would fail.
+  for (const version of [2, 3]) {
+    fakes.reset();
+    storage.dropHistoryCache();
+    await fakes.kvs.kvs.set('pd:meta', { version, gen: 'old', chunks: 1 });
+    await fakes.kvs.kvs.set('pd:hist:old:0', JSON.stringify({ store: {}, zones: [], products: [], staff: [], shifts: [], reports: [], ledger: [] }));
+    const state = await storage.loadState({ now: NOW });
+    assert.notEqual(state.meta.version, version);
+    assert.ok(state.products.length > 0);
+    assert.equal(fakes.kvs.data.has('pd:hist:old:0'), false);
+  }
 });
 
 test('a reload keeps Jira reports and their ledger entries, replaces the demo, and drops links into the old demo', T, async () => {
@@ -78,6 +82,17 @@ test('a reload keeps Jira reports and their ledger entries, replaces the demo, a
   assert.ok(!state.ledger.some((l) => l.id === 'L-DEMO'));
   const gens = new Set([...fakes.kvs.data.keys()].filter((k) => k.startsWith('pd:hist:')).map((k) => k.split(':')[2]));
   assert.deepEqual([...gens], [NOW.getTime().toString(36)], 'only the new history is stored');
+});
+
+test('the stored history is small: a cold read of it stays well under 100 KB', T, async () => {
+  fakes.reset();
+  await storage.loadDemoStore(NOW);
+  const bytes = [...fakes.kvs.data.entries()]
+    .filter(([k]) => k.startsWith('pd:hist:'))
+    .reduce((n, [, v]) => n + Buffer.byteLength(JSON.stringify(v), 'utf8'), 0);
+  assert.ok(bytes > 0 && bytes < 100 * 1024, `history is ${bytes} bytes`);
+  storage.dropHistoryCache();
+  assert.ok((await storage.loadState({ now: NOW })).reports.length > 600, 'and reads back whole');
 });
 
 test('more than one page of live reports is read', T, async () => {

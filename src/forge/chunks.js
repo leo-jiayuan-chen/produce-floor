@@ -1,6 +1,8 @@
 // Splitting large JSON across several KVS values. Forge KVS caps one value
 // at 240 KiB, and the 30-day demo history is bigger than that.
 
+import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
+
 export const CHUNK_BYTES = 200 * 1024;
 
 // KVS stores each piece as a JSON string, so every quote and backslash is
@@ -34,15 +36,27 @@ export function chunkString(text, maxBytes = CHUNK_BYTES) {
   return out;
 }
 
-/** @param {unknown} value @param {number} [maxBytes] */
-export function chunkJson(value, maxBytes = CHUNK_BYTES) {
-  return chunkString(JSON.stringify(value), maxBytes);
+// The free plan counts KVS reads by size, and the history is read whenever a
+// function starts cold. Compressed it is about a tenth of the JSON.
+const BROTLI = {
+  [constants.BROTLI_PARAM_QUALITY]: 9,
+  [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
+};
+
+/**
+ * JSON, compressed and base64-encoded, in pieces that fit a KVS value.
+ * @param {unknown} value @param {number} [maxBytes]
+ */
+export function packJson(value, maxBytes = CHUNK_BYTES) {
+  const text = JSON.stringify(value);
+  const packed = brotliCompressSync(Buffer.from(text, 'utf8'), { params: { ...BROTLI, [constants.BROTLI_PARAM_SIZE_HINT]: Buffer.byteLength(text) } });
+  return chunkString(packed.toString('base64'), maxBytes);
 }
 
-/** @param {string[]} chunks */
-export function joinJson(chunks) {
+/** @param {string[]} chunks pieces from packJson */
+export function unpackJson(chunks) {
   if (!Array.isArray(chunks) || chunks.some((c) => typeof c !== 'string')) {
-    throw new TypeError('joinJson needs an array of strings');
+    throw new TypeError('unpackJson needs an array of strings');
   }
-  return JSON.parse(chunks.join(''));
+  return JSON.parse(brotliDecompressSync(Buffer.from(chunks.join(''), 'base64')).toString('utf8'));
 }

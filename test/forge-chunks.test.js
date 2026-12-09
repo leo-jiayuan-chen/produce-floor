@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chunkJson, chunkString, joinJson, CHUNK_BYTES } from '../src/forge/chunks.js';
+import { chunkString, packJson, unpackJson, CHUNK_BYTES } from '../src/forge/chunks.js';
 import { createDemoStore } from '../src/domain/seed.js';
 
 test('chunkString keeps every piece under the byte cap and rejoins exactly', () => {
@@ -19,13 +19,23 @@ test('chunkString does not split a surrogate pair', () => {
   }
 });
 
-test('the demo history fits in a few chunks under the KVS limit', () => {
+test('the demo history packs into one small piece and comes back the same', () => {
   const data = createDemoStore({ now: '2026-12-02T03:00:00.000Z' });
-  const parts = chunkJson(data);
-  assert.ok(parts.length >= 2 && parts.length <= 4, `got ${parts.length} chunks`);
-  // KVS stores each piece as a JSON string: the escaped form is what has to fit.
-  for (const p of parts) assert.ok(Buffer.byteLength(JSON.stringify(p), 'utf8') <= CHUNK_BYTES);
-  assert.deepEqual(joinJson(parts), JSON.parse(JSON.stringify(data)));
+  const parts = packJson(data);
+  assert.equal(parts.length, 1);
+  // KVS stores each piece as a JSON string: the escaped form is what is stored and read.
+  const stored = Buffer.byteLength(JSON.stringify(parts[0]), 'utf8');
+  const plain = Buffer.byteLength(JSON.stringify(data), 'utf8');
+  assert.ok(stored * 5 < plain, `packed ${stored} bytes of ${plain}`);
+  assert.deepEqual(unpackJson(parts), JSON.parse(JSON.stringify(data)));
+});
+
+test('a packed value split into many pieces rejoins exactly, text outside ASCII included', () => {
+  const value = { note: 'ab€😀"\\'.repeat(500), n: [1, 2.5, null, true] };
+  const parts = packJson(value, 64);
+  assert.ok(parts.length > 1);
+  for (const p of parts) assert.ok(Buffer.byteLength(JSON.stringify(p), 'utf8') <= 64);
+  assert.deepEqual(unpackJson(parts), value);
 });
 
 test('quotes count twice: a piece of quotes stays under the cap once escaped', () => {
@@ -37,7 +47,8 @@ test('quotes count twice: a piece of quotes stays under the cap once escaped', (
 test('empty and invalid input', () => {
   assert.deepEqual(chunkString(''), []);
   assert.throws(() => chunkString(5), TypeError);
-  assert.throws(() => joinJson([1]), TypeError);
+  assert.throws(() => unpackJson([1]), TypeError);
+  assert.throws(() => unpackJson('abc'), TypeError);
 });
 
 test('a piece size too small to hold any text is refused, not looped on', { timeout: 5000 }, () => {
@@ -65,5 +76,5 @@ test('a lone emoji under a tiny cap comes out whole', { timeout: 5000 }, () => {
 
 test('every stored piece of the demo history fits the real 240 KiB KVS value cap', () => {
   const data = createDemoStore({ now: '2026-12-02T03:00:00.000Z' });
-  for (const p of chunkJson(data)) assert.ok(Buffer.byteLength(JSON.stringify(p), 'utf8') <= 240 * 1024);
+  for (const p of packJson(data)) assert.ok(Buffer.byteLength(JSON.stringify(p), 'utf8') <= 240 * 1024);
 });

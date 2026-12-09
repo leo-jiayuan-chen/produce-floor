@@ -14,7 +14,7 @@ const { applyBatchDecision, applyReportDecision } = await import('../src/forge/d
 const storage = await import('../src/forge/storage.js');
 const { APP_UUID, TRIAGE_PROPERTY } = await import('../src/forge/jira.js');
 const { adfToText, clockTime } = await import('../src/forge/adf.js');
-const { chunkJson, joinJson } = await import('../src/forge/chunks.js');
+const { packJson, unpackJson } = await import('../src/forge/chunks.js');
 const { markdownList } = await import('../src/domain/expiry.js');
 
 const PROJECT = '10000';
@@ -390,8 +390,8 @@ async function dropRoster() {
   await storage.loadState();
   const meta = fakes.kvs.data.get('pd:meta');
   const hist = (i) => `pd:hist:${meta.gen}:${i}`;
-  const history = joinJson([...Array(meta.chunks).keys()].map((i) => fakes.kvs.data.get(hist(i))));
-  const chunks = chunkJson({ ...history, shifts: [] });
+  const history = unpackJson([...Array(meta.chunks).keys()].map((i) => fakes.kvs.data.get(hist(i))));
+  const chunks = packJson({ ...history, shifts: [] });
   chunks.forEach((c, i) => fakes.kvs.data.set(hist(i), c));
   fakes.kvs.data.set('pd:meta', { ...meta, chunks: chunks.length });
   storage.dropHistoryCache();

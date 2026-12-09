@@ -2,7 +2,7 @@
 //
 //   pd:meta              { version, gen, chunks, asOf, loadedAt }
 //   pd:hist:<gen>:<i>    history (catalog, roster, resolved reports, ledger)
-//                        as JSON split into chunks under the 240 KiB cap
+//                        as compressed JSON, split into chunks under the 240 KiB cap
 //   pd:batches           stock on hand, rewritten when a batch is acted on
 //   pd:r:<id>            live reports: open demo reports and every Jira one
 //   pd:l:<id>            ledger entries written after the store was loaded
@@ -15,7 +15,7 @@
 import { kvs, WhereConditions } from '@forge/kvs';
 import { createDemoStore } from '../domain/seed.js';
 import { isUnresolved } from '../domain/triage.js';
-import { chunkJson, joinJson } from './chunks.js';
+import { packJson, unpackJson } from './chunks.js';
 import { mergeLedger, mergeReports } from './merge.js';
 import { SAMPLE_FIELDS, sampleReports } from './samples.js';
 
@@ -37,7 +37,7 @@ export async function getRev() {
 }
 
 // The history is the same until the demo store is reloaded (a new gen), so a
-// warm function keeps it instead of reading ~400 KB from storage every call.
+// warm function keeps it instead of reading it from storage every call.
 /** @type {{gen: string|number, history: any}|null} */
 let historyCache = null;
 /** Forget the kept history (tests; a cold function starts without it anyway). */
@@ -45,7 +45,7 @@ export function dropHistoryCache() {
   historyCache = null;
 }
 /** Bump when the seed changes, so a site still holding the old demo store regenerates it. */
-const VERSION = 3;
+const VERSION = 4;
 
 
 /** Every value under a key prefix, following the cursor. */
@@ -124,7 +124,7 @@ export async function loadDemoStore(now = new Date()) {
     store: data.store, zones: data.zones, products: data.products, staff: data.staff, shifts: data.shifts,
     reports: resolved, ledger: data.ledger,
   };
-  const chunks = chunkJson(history);
+  const chunks = packJson(history);
   await inParallel(chunks.map((c, i) => [i, c]), 4, ([i, c]) => kvs.set(`${HIST}${gen}:${i}`, c));
   await kvs.set(BATCHES, data.batches);
   await kvs.set(CATALOG, catalogOf(data));
@@ -234,7 +234,7 @@ export async function loadState({ now = new Date() } = {}) {
     ]);
     // A reload replaced the history between reading meta and its chunks.
     if (chunks && chunks.some((c) => typeof c !== 'string')) continue;
-    if (chunks) historyCache = { gen: genKey, history: joinJson(chunks) };
+    if (chunks) historyCache = { gen: genKey, history: unpackJson(chunks) };
     // Callers may change what they get; the cached copy must not change with it.
     const history = structuredClone(/** @type {any} */ (historyCache).history);
     const reports = mergeReports(history.reports, liveReports.map((e) => e.value));
