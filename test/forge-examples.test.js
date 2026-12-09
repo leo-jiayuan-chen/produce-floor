@@ -20,14 +20,17 @@ const EXAMPLES = [
   'Wet floor near the salad cooler',
   'Water on the floor by the bananas',
 ];
-const ANSWERED = ['The bananas look bruised', 'about 3 kg'];
+const ANSWERED = ['8 hands of bananas bruised', 'about 3 kg'];
+/** Said without a zone: only the zone is asked for. */
+const NO_ZONE = 'there is water on the floor';
 
 test('every example is in the README and reads as a complete report', () => {
   const s = createDemoStore({ now: '2026-12-02T03:15:00.000Z', liveSamples: SAMPLE_FIELDS });
-  for (const ex of [...EXAMPLES, ...ANSWERED]) assert.ok(README.includes(ex), `README no longer says "${ex}"`);
+  for (const ex of [...EXAMPLES, ...ANSWERED, NO_ZONE]) assert.ok(README.includes(ex), `README no longer says "${ex}"`);
   for (const ex of [...EXAMPLES, ANSWERED.join('. ')]) assert.deepEqual(reportFromText(ex, s).missing, [], ex);
-  // The bananas on their own ask for the amount, in kg.
-  assert.deepEqual(reportFromText(ANSWERED[0], s).missing, ['how much (quantity)']);
+  // Bananas are sold by weight: hands are asked again in kg.
+  assert.deepEqual(reportFromText(ANSWERED[0], s).missing, ['how much in kg ("8 hands" is not a weight)']);
+  assert.deepEqual(reportFromText(NO_ZONE, s).missing, ['which zone']);
 });
 
 test('no README example is a repeat of a demo report, whenever the demo is loaded', () => {

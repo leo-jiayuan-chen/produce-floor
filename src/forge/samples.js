@@ -20,7 +20,7 @@ export const SAMPLE_DRAFTS = Object.freeze([
 
 /**
  * What the README and the agent's examples report ("6 punnets of strawberries
- * mouldy in berries", "the bananas look bruised", "no more avocados", "water
+ * mouldy in berries", "8 hands of bananas bruised", "no more avocados", "water
  * on the floor by the bananas", "wet floor near the salad cooler").
  */
 export const EXAMPLE_FIELDS = Object.freeze([

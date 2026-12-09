@@ -1,22 +1,45 @@
 # Produce Floor
 
-Produce Floor helps a supermarket produce department handle what happens on
-the floor, using Jira Service Management and Rovo. Staff report damaged stock,
-empty shelves, wrong price tags and hazards from a phone. The app triages each
-report, puts it on a map of the floor, works out today's markdown list and
-keeps a running total of what the department is losing.
+Produce Floor is a Forge app for Jira Service Management and Rovo, built for
+the produce department of a supermarket. Staff report damaged stock, empty
+shelves, wrong price tags and hazards on the customer portal. The app triages
+each request in Jira, puts it on a map of the floor, works out today's
+markdown list and keeps a running total of what the department is losing. A
+Rovo agent answers questions about the floor and raises and closes reports
+from chat.
 
-Everything the app shows comes from a generated demo store ("Demo Fresh
-Market"): 11 zones, 42 products with cost and shelf prices, a weekly roster
-of nine people and 30 days of history. No real store's data is used.
+## Fastest path
+
+1. Install the app from the link on the submission page.
+2. In Jira, open **Apps** in the left sidebar and choose **Produce Floor**. The
+   floor map works straight away with the demo store.
+3. Press **Set up project** in the box under the totals (about 50 seconds).
+4. Put the **Report a floor problem** request type on the customer portal
+   (about 2 minutes of clicks in Jira; see [Set up](#set-up)).
+5. Raise a report on the portal and check it in Jira and on the floor map
+   ([Try it 1](#1-report-a-problem-from-the-portal)).
+6. Act on it from the floor page ([Try it 2](#2-work-the-floor)).
+7. If your site has Rovo, ask the Produce Floor agent
+   ([Try it 3](#3-ask-the-rovo-agent)).
+
+Steps 1 to 6 take about 15 minutes.
+
+The store itself is a generated demo, "Demo Fresh Market": 11 zones
+(10 on the floor and a markdown shelf), 42 products with cost and shelf
+prices, a weekly roster of nine people and 30 days of history. No real store's
+data is used.
 
 ## What you need
 
-- A Jira site with Jira Service Management. Rovo is needed only for the agent
-  in step 3 of Try it; see [Rovo](#rovo) if your site does not have it.
-- Site admin rights, to install the app and create a service project.
-- Nothing else. The app makes no LLM calls of its own, and Confluence is not
-  needed.
+- A Jira Cloud site with Jira Service Management.
+- An account that is a site admin, to install the app and create a service
+  project, and that has Jira Service Management access as an agent, to open
+  the queue and edit request types.
+- Rovo is optional. Only Try it 3 needs it. A quick check: once the app is
+  installed, the zone panel on the floor page shows an **Ask Produce Floor**
+  button only when Rovo is on for the app. See [Rovo](#rovo).
+- Nothing else. The app makes no LLM calls of its own, reaches no hosts
+  outside Atlassian, and does not need Confluence.
 
 ## Install
 
@@ -24,151 +47,229 @@ of nine people and 30 days of history. No real store's data is used.
 2. Accept the permissions. Each one is explained under
    [Permissions](#permissions).
 
-## Set up (about 2 minutes)
+## Set up
 
-1. On a new site, Jira first shows its own wizard for your first project or
-   space. Skip it, or pick any template; the app does not use that project.
-2. In Jira, open **Apps → Produce Floor**. The first visit builds the demo
-   store, which takes a few seconds.
-3. In the **Connect a service project for floor reports** box, create a new
-   project: give it a key such as `PF` and a name, then press **Set up
-   project**. It takes about 20 seconds, and the box says "Creating the
-   service project..." until it is done. Then it shows the project, the link
-   to its customer portal and the request type reports go to. We suggest a
-   new project rather than one you already use: the app triages every new
-   request in the project it is connected to. (**Use project** connects an
-   existing service project instead.)
-4. Put **Report a floor problem** on the portal (about a minute). Set-up
-   adds this request type, which asks only for a summary, but Atlassian's API
-   cannot place a new request type on the portal, so Jira files it under
-   **Unassigned** in **Project settings → Request types** (the **Open request
-   types** link in the box goes there). It needs two steps:
-   1. Open a category such as **Service requests**, choose **Assign request
-      types**, tick **Report a floor problem**, then **Continue** and
-      **Confirm**.
-   2. In that category, open the row menu of **Report a floor problem**,
-      choose **Portal group**, pick a group such as **General** and save.
+### Open the floor page
 
-   The box says when this is still to do; the note stays until you dismiss
-   it.
-5. Optional: choose a name under **I'm on the roster as**. Work routed to that
-   person is then assigned to you in Jira.
+In Jira, open **Apps** in the left sidebar and choose **Produce Floor**. The
+first visit builds the demo store, which takes a few seconds. The page shows
+the store's totals at the top (**At risk today**, **Open items**,
+**Overdue**), the set-up box, the floor map with a zone panel on the right,
+and below them **Markdown today**, **Shrink this week** and **Shift
+handover**.
 
-Until a project is connected, the report panel appears on every portal's
-request forms. Once it is connected, it appears only on that project's portal.
+On a brand new site Jira may first show its own wizard for a first project
+or space. Skip it or pick any template. The app does not use that project.
+
+### Connect a service project
+
+1. In the box headed **Connect a service project for floor reports**, keep
+   the name **Produce Floor** and key **PF**, or type your own. The key is 2
+   to 10 letters or digits and starts with a letter.
+2. Press **Set up project**. The box says "Creating the service project...
+   This takes up to a minute." In our test it took about 50 seconds.
+3. You should see: "Produce Floor (PF) is set up. Floor reports go to the
+   request type Report a floor problem.", a **Customer portal** link and a
+   yellow **Next step** note.
+
+If a project is already connected, the box is one bar instead: **Floor
+reports**, the project's name and key, and the buttons **Open queue**, **I'm
+on the roster as**, **Change project** and **Load demo store**. Press
+**Change project** to get the **Set up project** form.
+
+**Or use** with **Use project** connects a service project you already have.
+We suggest a new one: the app triages every new request in the connected
+project.
+
+### Put the request type on the portal
+
+Set-up adds a request type, **Report a floor problem**, that asks only for a
+summary. Jira's API cannot put a new request type on the customer portal, so
+Jira files it under **Unassigned**, hidden from the portal. It takes two
+changes in Jira, about 2 minutes:
+
+1. In the yellow note, press **Open request types**. Jira opens in a new tab
+   on the **Unassigned** request types list. It shows **Report a floor
+   problem**, and its portal group says it is hidden from the portal.
+   (This page is under **Project settings > Request management > Request
+   types**. Some sites say **Space settings** instead of **Project
+   settings**.)
+2. In the left sidebar under **Request types**, open **Service requests**.
+3. Press **Assign request types** at the top right. The dialog can show only
+   a spinner for a few seconds.
+4. Tick **Report a floor problem**, press **Continue**, then **Confirm**. A
+   green message appears and the type is now in the Service requests list.
+5. Find the **Report a floor problem** row in that list (rows can move, so
+   look for the name) and open the **...** menu at the end of the row.
+6. The menu has four headings. Under the last one, **Portal group**, choose
+   **Edit**.
+7. In **Assign to portal group**, tick **General** and press **Save**. No
+   message appears. The row's portal group now shows General.
+
+To check it worked, open the customer portal link: **Report a floor problem**
+is in the list of request types. Then go back to the floor page tab. Within
+a minute the yellow note goes away and the box says the request type "is on
+the customer portal". **Dismiss** closes the box at any time.
+
+### Optional: put yourself on the roster
+
+Work goes to whoever is rostered for that zone at the store's local time.
+To have later work for one of them assigned to you in Jira, pick that name
+under **I'm on the roster as** in the set-up bar. The easiest way to choose: after your
+first report, its internal note says "On it:" and a name (see Try it 1). The
+choice is saved at once, and the page says "You are on the roster as ...".
 
 ## Try it
 
-### 1. Report something from the portal
+### 1. Report a problem from the portal
 
-1. Open the customer portal link from the set-up box, or
-   `https://<your-site>.atlassian.net/servicedesk/customer/portals` and choose
-   your project. (On a new site that page can be Jira's help center with
-   placeholder content; your project is listed in its top bar.) Pick **Report
-   a floor problem**. The **What did you find?** panel is on the form.
-2. Pick **Damaged stock**, a zone, a product, a quantity and how bad it is.
-   Give the request a summary and send it. Other request types work too, but
-   the ones that come with a project template may ask for fields of their own.
-3. Open the same request in the project's queue in Jira (the agent view).
-   Within a few seconds it has a priority (P1 to P4 map to Highest, High,
-   Medium and Low), labels for the type, zone and product (such as
-   `pf-damaged`, `pf-zone-berries`, `pf-strawberry`), an internal note with
-   the suggested action and the money at risk, a short reply to the reporter
-   saying who has it and by when, and an assignee if you linked yourself in
-   step 5 of the set-up.
-   Work goes to whoever is rostered at the store's local time (Sydney). The
-   demo roster has a night fill from 22:00 to 04:00 Sunday to Friday; when
-   nobody is on, the clock waits for the next shift, and the note says so.
-4. Reload the floor page. The report shows in its zone and the totals at the
-   top move.
+About 5 minutes.
 
-Also worth trying:
-- A **Hazard** (wet floor) comes in as P1 (Highest) and shows as a red banner
-  on the floor page.
-- Report the same damaged product twice within two hours (an empty shelf:
-  within four hours). The second one is tagged as a possible duplicate, its
-  stock is not counted twice, and its note says the first report covers it.
-  In Jira the second request is linked to the first as a duplicate.
-- Send a request without touching the panel, with only a summary such as
-  "6 punnets of strawberries mouldy in berries". The app reads it from the
-  text, and the note says what it read. With something missing, for example
-  just "strawberries mouldy", it asks the reporter for the quantity in a
-  comment.
+1. Open the **Customer portal** link from the set-up box. The portal page has
+   your project's name and lists the request types. Choose **Report a floor
+   problem**.
+2. Fill in the form:
+   - **Summary**: `Mouldy strawberries in the berry chiller`
+   - Under **What did you find?** choose **Damaged stock**.
+   - **Where**: **Chilled Berries & Cherries**
+   - **Product**: **Strawberries 250 g**
+   - **How much**: `6` (punnets)
+   - **How bad**: **Mould or leaking** (Grade C)
+
+   Until every field is filled in, the panel says "Still needed: ...". Press
+   **Send**.
+3. On the floor page press **Open queue** and open the new request (for
+   example PF-1). If the fields are still empty, refresh the page after a few
+   seconds. You should see:
+   - Priority **High**. The app's P1 to P4 map to Highest, High, Medium and
+     Low.
+   - Labels `pf-damaged`, `pf-strawberry` and `pf-zone-berries`.
+   - An internal note that starts like "P2 · High · respond by 21:40 (30
+     min)", with "Do: Dump", "At risk: $14.88 at cost" and "On it:" with the
+     rostered person.
+   - A reply to the reporter such as "Thanks. Liam has this and will sort it
+     by 21:40."
+   - An assignee only if you put yourself on the roster under that name.
+
+   Times are the demo store's local time (Sydney). Who has it depends on the
+   roster at that time.
+4. Reload the floor page. You should see **Open items** up by one, **At risk
+   today** up by $14.88, and the request in the **Chilled Berries & Cherries**
+   zone.
 
 ### 2. Work the floor
 
-On the floor page, select a zone to see its open items, each with a next step
-(dump, mark down 30% or 50%, value bag, restock, out until the next delivery).
-Pick one and the request is updated in Jira and closed. A short message under
-the zone's numbers says what was done, to what, and the money, for example
-"Dumped: 6 punnets Strawberries 250 g (PF-3). $14.88 shrink at cost. Closed in
-Jira."
+About 2 minutes.
 
-The markdown list covers stock near the end of its shelf life and lines that
-will not sell in time. In each row the highlighted action (such as **30%
-off**) is the recommended one and the plain ones next to it are the other
-choices; pressing any of them records it straight away and shows the same
-kind of message. A slow seller is marked down only for the part that will not
-sell, so its row shows part of the batch, such as "8 of 59 bunches" of one
-herb, with the reason **Slow seller**.
+1. On the map, select the **Berries** zone. The panel on the right shows
+   **Chilled Berries & Cherries**: money at risk, open and overdue counts, and
+   each open item with a button for its next step.
+2. On your strawberry request press **Dump**. You should see: "Dumped: 6
+   punnets Strawberries 250 g (PF-1). $14.88 shrink at cost. Closed in Jira."
+   In Jira the request is closed, with an internal note on what was done.
+   Use your own request here and leave the demo blueberry report in this
+   zone open: a Rovo example below uses it.
+3. Below the map, **Markdown today** lists stock near the end of its shelf
+   life and lines that will not sell in time. In each row the highlighted
+   button (such as **30% off**) is the recommended action and the plain ones
+   are the other choices. Press any of them. You should see a message such as
+   "Marked down 50%: 2 punnets Raspberries 125 g. $3.83 recovered, $1.77
+   shrink." The list can reorder after each action. A slow seller is marked
+   down only for the part that will not sell, so its row shows part of the
+   batch, such as "1 of 52 bunches", with the reason **Slow seller**.
+4. Further down, **Shrink this week** shows what was written off by zone and
+   product, and **Shift handover** shows who is on, what to do first and
+   what was done this shift.
+
+The next steps on the zone panel depend on the report: **Dump**, **30%
+off**, **50% off**, **Value bag**, **Juicing bag**, **Restock**, **Out until
+delivery**, **Reprint tag** for a price tag, and **Mop + sign** or **Make
+safe** for a hazard.
 
 ### 3. Ask the Rovo agent
 
-Open Rovo chat and pick the **Produce Floor** agent (look under the agent list
-or browse agents if it is not shown). It has seven actions: today's markdown
-list, the shrink report, the shift handover, the status of one zone,
-recording what was done, checking a new floor report and raising it. Rovo
-asks you to confirm before an action records or raises anything: press
-**Confirm** on its card. Reading the floor and checking a report need no
-confirmation. Try:
+About 5 minutes. Needs Rovo on the site.
 
-- "What should I mark down this morning?"
-- "How much did we lose this week, and where?"
-- "Write the handover for the late shift."
-- "What's going on in berries?"
-- "Dump the blueberries in berries." The demo store opens with a damaged
-  blueberry report in berries; this records the decision and closes it.
-- "6 punnets of strawberries gone mouldy in the berry chiller." The agent
-  checks the report, raises a request in the connected project once you
-  confirm, and answers with the ticket, its priority, who has it, when it is
-  due, the money at risk and what to do.
-- "Wet floor near the salad cooler." A hazard needs only its zone, so it is
-  raised as P1 straight away. "Water on the floor by the bananas" works the
-  same way. Without a zone the agent lists the zones and asks which one.
-- "No more avocados on the shelf in tropical." An empty shelf. Avocados are
-  sold in Tomatoes & Avocados, so it is filed there, and the agent says so.
-- "The bananas look bruised." Nothing says how much, so the agent asks
-  before it raises anything. Bananas are sold by weight: answer "about 3 kg";
-  an answer like "8 hands" is asked again in kg.
+Open Rovo chat and pick the **Produce Floor** agent. Typing "Produce" in the
+agent picker finds it. The floor page also opens it directly: **Ask Produce
+Floor** in the zone panel and **Write it up in Produce Floor** on the Shift
+handover card.
 
-The agent's numbers come from the same code as the floor page; it does not
-estimate them. A Rovo skill (`produce-floor-rules`) explains the rules behind
-its actions.
+The agent has seven actions. Five only read: today's markdown list, the
+shrink report, the shift handover, the status of one zone, and checking a
+new report. Two change things: recording what was done and raising a report.
+Before either of those runs, Rovo shows its own review card with **Confirm
+selected** and **Cancel**. That card is Rovo's step for any action that
+changes data. When a report is missing something, the agent asks one
+question first and no card appears.
 
-### 4. Reset
+Questions (no card):
 
-**Load demo store** on the floor page asks once more, then rebuilds the demo
-history up to the current time. Requests that came in through Jira are kept.
-An open demo store that was loaded more than six hours ago, and has not been
-used for two hours, reloads itself when the floor page opens, so the demo
-requests are not all overdue.
+| Type this | You should see |
+|---|---|
+| What should I mark down this morning? | The lines from **Markdown today**: product, quantity, action, why and cost, then the totals recovered and shrink. The totals match the floor page. |
+| How much did we lose this week, and where? | Shrink at cost and lost sales as two separate figures, each compared with the same days of last week, then the top zones, reasons and products. |
+| Write the handover for the late shift. | A handover from the current data: who is on, do first, open by zone, done this shift and shrink this shift, marked as of now. |
+| What's going on in berries? | The zone's open items with due times and next steps, and its money at risk. |
+| Write me a poem. | A one-line answer that it only helps with the produce floor. |
+
+Changes (review card first, press **Confirm selected**):
+
+| Type this | You should see |
+|---|---|
+| 6 punnets of strawberries gone mouldy in the berry chiller | A new request in your project, with its key, P2 (High), who has it, the due time, $14.88 at risk and Dump. If your portal report from Try it 1 is still open, the answer says this may be the same as that one. |
+| Wet floor near the salad cooler | A P1 (Highest) request in Herbs & Salad Leaves with Mop + sign. A hazard needs only its zone, so there is no follow-up question. "Water on the floor by the bananas" works the same way. Without a zone ("there is water on the floor") the agent lists the zones and asks which one, with no card. |
+| No more avocados on the shelf in tropical | An empty-shelf request filed under Tomatoes & Avocados, with a note that avocados are sold there and not in Bananas & Tropical. |
+| Dump the blueberries in berries | The demo store's open blueberry report in berries is recorded as dumped. |
+
+One question first (no card):
+
+| Type this | You should see |
+|---|---|
+| 8 hands of bananas bruised | The agent asks how much that is in kg, because bananas are sold by weight. Nothing is raised. Answer with a weight, such as "about 3 kg", and it goes on as a normal report. |
+
+The agent's figures come from the same functions as the floor page; it does
+not estimate them. A Rovo skill, `produce-floor-rules`, gives it the rules
+behind its actions.
+
+### Start over
+
+**Load demo store**, at the right end of the set-up bar, asks "Rebuild the
+demo data up to now? Requests from Jira are kept." Press the red **Load demo
+store**. You should see "Demo store loaded up to now. Requests from Jira were
+kept."
+
+## More to try
+
+- Report a **Hazard** (for example **Wet floor**) on the portal. It comes in
+  as P1 (Highest) and shows as a red banner at the top of the floor page.
+- Raise a request with only a summary and leave the panel alone:
+  `6 punnets of strawberries mouldy in berries`. The app reads it from the
+  text, and its internal note starts "Read from your text:". With something
+  missing, such as just `strawberries mouldy`, the app replies to the
+  reporter asking for the quantity. A reply on the request with the amount
+  gets it triaged.
+- Report the same damaged product twice within two hours (an empty shelf:
+  within four hours) while the first is still open. The second is tagged as
+  a possible duplicate, its stock is not counted twice, its note says the
+  first report covers it, and in Jira it is linked to the first as a
+  duplicate.
 
 ## Rovo
 
 Atlassian lists Rovo for apps on Standard, Premium and Enterprise plans, so a
-site on a Free plan may not have it: there is no Rovo button in Jira's top
-bar. An organization admin manages which apps have Rovo in Atlassian
-Administration under **AI and Rovo → Access**. Atlassian's page
+site on the Free plan may not have it. An organization admin turns Rovo on
+for apps in Atlassian Administration under **AI and Rovo > Access**.
+Atlassian's page
 [Manage Rovo access](https://support.atlassian.com/organization-administration/docs/manage-rovo-access/)
 explains it, and
 [Access and check Rovo availability](https://support.atlassian.com/rovo/kb/how-to-access-and-check-rovo-availability-on-atlassian-cloud/)
 covers sites where it is not available yet.
 
-Without Rovo, everything in steps 1, 2 and 4 of Try it still works: the
-portal panel, triage in Jira, the floor map, the markdown list, shrink, the
-shift handover card and recording decisions on the floor. Only the chat in
-step 3 needs Rovo, and the floor page hides its buttons that open Rovo chat
-when Rovo is off.
+Without Rovo, everything except Try it 3 works: the portal panel, triage in
+Jira, the floor map, the markdown list, shrink, the shift handover card and
+acting on reports from the floor page. The floor page hides its buttons that
+open Rovo chat when Rovo is off.
 
 ## Permissions
 
@@ -189,19 +290,47 @@ The app asks for these scopes in `manifest.yml`:
 - `write:servicedesk-request`: raises a request when someone reports a
   problem through the Rovo agent.
 - `read:requesttype:jira-service-management`: reads the project's request
-  types and their fields, to find one that needs only a summary.
+  types and their fields, to find one that needs only a summary and to see
+  whether it is on the portal yet.
 - `write:requesttype:jira-service-management`: adds the **Report a floor
   problem** request type in set-up.
 - `report:personal-data`: reports the Atlassian account IDs the app keeps
   once a week, as Atlassian asks of apps, so closed accounts can be removed.
 
-The app reaches no hosts outside Atlassian. What it stores and for how long is
-in [PRIVACY.md](PRIVACY.md).
+## Privacy
+
+The app reaches no hosts outside Atlassian. What it stores and for how long
+is in [PRIVACY.md](PRIVACY.md).
 
 ## Notes
 
-- Store times follow the demo store's time zone (Australia/Sydney).
+- Store times follow the demo store's time zone (Australia/Sydney). The demo
+  roster has a night fill from 22:00 to 04:00 Sunday to Friday. When nobody
+  is on, the response clock waits for the next shift, and the note says so.
+- Until a project is connected, the report panel appears on every portal's
+  request forms. Once one is connected, it appears only on that project's
+  portal.
+- An open demo store that was loaded more than six hours ago, and has not
+  been used for two hours, reloads itself when the floor page opens, so the
+  demo reports are not all overdue. Requests from Jira are kept, including
+  ones from a project that was connected before.
 - Five of the seven actions are also exposed as MCP tools (`rovo:mcp`): the
   markdown list, shrink report, shift handover, zone status and recording a
   decision. Checking and raising a report stay in Rovo chat. An external MCP
   client may need a site admin to turn the app's tools on first.
+
+## For developers
+
+- `npm install`, then `npm test` runs the tests. Jira and Forge storage are
+  replaced by in-memory fakes (`test/helpers/forge-fakes.js`), so no site is
+  needed.
+- `npm run build` bundles the two Custom UI pages into `static/*/dist`; then
+  `forge deploy` and `forge install` as usual.
+- `node scripts/demo.js` prints the demo store, this morning's markdown list,
+  how three sample reports are triaged and last week's shrink.
+- `src/domain/` holds the rules as plain functions with no Forge imports:
+  catalog, zones, roster, triage, expiry and markdowns, dispositions, shrink.
+  `src/forge/` holds the Forge side: the floor page and portal resolvers,
+  the issue trigger, the Rovo actions and the Jira calls. `static/floor` and
+  `static/portal` are the two Custom UI pages, and
+  `skills/produce-floor-rules` is the Rovo skill.
