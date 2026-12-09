@@ -9,12 +9,14 @@ import { reportFromText } from './parse.js';
 import { floorRequestType } from './requesttype.js';
 import { loadState, setConfig } from './storage.js';
 import { triageNow } from './trigger.js';
-import { describeReport, handoverView, markdownView, money, refOf, shrinkView, zoneView } from './views.js';
+import { describeReport, handoverView, heldBack, markdownView, money, refOf, shrinkView, zoneView } from './views.js';
 
 const input = (payload, name) => {
   const v = payload?.[name] ?? payload?.inputs?.[name];
   return typeof v === 'string' ? v.trim() || undefined : v;
 };
+
+const yes = (v) => v === true || /^(true|yes|y|1)$/i.test(String(v ?? ''));
 
 const accountOf = (payload, context) =>
   context?.principal?.accountId ?? payload?.context?.principal?.accountId ?? payload?.context?.accountId ?? payload?.accountId;
@@ -78,7 +80,22 @@ export async function recordDecisionAction(payload, context) {
         shrink: money(out.ledgerEntry.shrinkCents),
       };
     }
-    const out = await applyReportDecision({ ref, decision: normalise(decision), accountId, now, via: 'in Rovo' });
+    // Booking stock on a suspected repeat would count it twice: ask first.
+    const chosen = normalise(decision);
+    if (chosen && chosen !== 'duplicate' && !yes(input(payload, 'separate'))) {
+      const state = await loadState({ now });
+      const target = findReport(state, ref);
+      if (target?.type === 'damaged' && heldBack(state, target)) {
+        const original = refOf(state.reports.find((x) => x.id === target.duplicateOf));
+        return {
+          recorded: false,
+          item: refOf(target),
+          possibleDuplicateOf: original,
+          ask: `${refOf(target)} looks like the same stock as ${original}, which is still open. Close it as a duplicate, or confirm it is separate stock.`,
+        };
+      }
+    }
+    const out = await applyReportDecision({ ref, decision: chosen, accountId, now, via: 'in Rovo' });
     const r = findReport(out.state, ref) ?? out.report;
     return {
       recorded: true,
@@ -111,6 +128,35 @@ function normalise(decision) {
   return map[decision] ?? decision;
 }
 
+/** What someone said, read as a floor report, with what is still needed and the zones to pick from. */
+function readWhat(state, what) {
+  const { report, missing, note } = reportFromText(what, state);
+  return {
+    report,
+    missing,
+    reply: {
+      understood: understood(state, report),
+      stillNeeded: missing,
+      ...(missing.includes('which zone') ? { zones: state.zones.map((z) => z.name) } : {}),
+      ...(note ? { note } : {}),
+    },
+  };
+}
+
+/**
+ * Read a floor report without raising anything: what was understood and what
+ * is still needed. Read-only, so Rovo asks for no confirmation; the agent
+ * calls it first and raises the report only once nothing is missing.
+ */
+export async function checkReportAction(payload) {
+  return run('check', payload, async () => {
+    const what = input(payload, 'what');
+    if (!what) return { error: 'What happened? Say the product or spot, what is wrong and how much.' };
+    const read = readWhat(await loadState({ now: new Date() }), what);
+    return { complete: read.missing.length === 0, ...read.reply };
+  });
+}
+
 /**
  * Raise a floor report from chat: read what the person said, ask for what is
  * missing, otherwise raise it on the connected portal as them and triage it
@@ -121,10 +167,8 @@ export async function reportIssueAction(payload) {
     const what = input(payload, 'what');
     if (!what) return { error: 'What happened? Say the product or spot, what is wrong and how much.' };
     const state = await loadState({ now: new Date() });
-    const { report, missing } = reportFromText(what, state);
-    if (missing.length > 0) {
-      return { raised: false, stillNeeded: missing, understoodSoFar: understood(state, report) };
-    }
+    const read = readWhat(state, what);
+    if (read.missing.length > 0) return { raised: false, ...read.reply };
     const config = state.config ?? {};
     if (!config.projectId) return { error: 'No service project is connected yet. Open the Produce Floor page in Jira and connect one first.' };
     const serviceDeskId = config.serviceDeskId ?? (await serviceDeskIdOf(config.projectId));
@@ -147,16 +191,23 @@ export async function reportIssueAction(payload) {
     if (!r) return { raised: true, ticket: key, triage: 'Raised; it is triaged within a few seconds.' };
     const after = await loadState({ now: new Date() });
     const assignee = r.assigneeId ? after.staff.find((s) => s.id === r.assigneeId)?.name ?? r.assigneeId : null;
+    const linked = Boolean(r.assigneeId && after.config?.staffAccounts?.[r.assigneeId]);
+    // The roster names who has it; Jira can only show them once their account is linked.
+    let jiraAssignee = null;
+    if (assignee && !linked) jiraAssignee = `none (no Jira account is linked for ${assignee} yet)`;
+    else if (assignee && r.jira?.assignee !== 'ok') jiraAssignee = 'none (Jira did not take the assignment)';
     return {
       raised: true,
       ticket: key,
       report: describeReport(after, r),
       priority: `${r.priority} (${JIRA_PRIORITY[r.priority]} in Jira)`,
       assignee: assignee ?? 'nobody on shift; it waits for the next shift',
+      ...(jiraAssignee ? { jiraAssignee } : {}),
       dueBy: clockTime(r.dueAt, after.store),
       atRisk: money(r.atRiskCents ?? 0),
       suggestedAction: reportDecisions(after, r)[0]?.label ?? null,
-      possibleDuplicateOf: r.duplicateOf ?? null,
+      possibleDuplicateOf: r.duplicateOf ? refOf(after.reports.find((x) => x.id === r.duplicateOf) ?? { id: r.duplicateOf }) : null,
+      ...(read.reply.note ? { note: read.reply.note } : {}),
     };
   });
 }

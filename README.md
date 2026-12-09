@@ -38,12 +38,19 @@ of nine people and 30 days of history. No real store's data is used.
    new project rather than one you already use: the app triages every new
    request in the project it is connected to. (**Use project** connects an
    existing service project instead.)
-4. Put **Report a floor problem** on the portal (about 30 seconds). Set-up
+4. Put **Report a floor problem** on the portal (about a minute). Set-up
    adds this request type, which asks only for a summary, but Atlassian's API
-   cannot place a new request type on the portal. Open **Project settings →
-   Request types** (the **Open request types** link in the box goes there) and
-   add **Report a floor problem** to a portal group. The box says when this is
-   still to do; the note stays until you dismiss it.
+   cannot place a new request type on the portal, so Jira files it under
+   **Unassigned** in **Project settings → Request types** (the **Open request
+   types** link in the box goes there). It needs two steps:
+   1. Open a category such as **Service requests**, choose **Assign request
+      types**, tick **Report a floor problem**, then **Continue** and
+      **Confirm**.
+   2. In that category, open the row menu of **Report a floor problem**,
+      choose **Portal group**, pick a group such as **General** and save.
+
+   The box says when this is still to do; the note stays until you dismiss
+   it.
 5. Optional: choose a name under **I'm on the roster as**. Work routed to that
    person is then assigned to you in Jira.
 
@@ -108,21 +115,31 @@ herb, with the reason **Slow seller**.
 ### 3. Ask the Rovo agent
 
 Open Rovo chat and pick the **Produce Floor** agent (look under the agent list
-or browse agents if it is not shown). It has six actions: today's markdown
+or browse agents if it is not shown). It has seven actions: today's markdown
 list, the shrink report, the shift handover, the status of one zone,
-recording what was done, and raising a new floor report. Try:
+recording what was done, checking a new floor report and raising it. Rovo
+asks you to confirm before an action records or raises anything: press
+**Confirm** on its card. Reading the floor and checking a report need no
+confirmation. Try:
 
 - "What should I mark down this morning?"
 - "How much did we lose this week, and where?"
 - "Write the handover for the late shift."
 - "What's going on in berries?"
-- "Dump the strawberries in berries." The demo store opens with a damaged
-  strawberry report in berries; this records the decision and closes it.
+- "Dump the blueberries in berries." The demo store opens with a damaged
+  blueberry report in berries; this records the decision and closes it.
 - "6 punnets of strawberries gone mouldy in the berry chiller." The agent
-  raises a request in the connected project and answers with the ticket, its
-  priority, who has it, when it is due, the money at risk and what to do.
-- "Some strawberries have gone mouldy." Nothing says how many, so the agent
-  asks for the quantity before it raises anything.
+  checks the report, raises a request in the connected project once you
+  confirm, and answers with the ticket, its priority, who has it, when it is
+  due, the money at risk and what to do.
+- "Wet floor near the salad cooler." A hazard needs only its zone, so it is
+  raised as P1 straight away. "Water on the floor by the bananas" works the
+  same way. Without a zone the agent lists the zones and asks which one.
+- "No more avocados on the shelf in tropical." An empty shelf. Avocados are
+  sold in Tomatoes & Avocados, so it is filed there, and the agent says so.
+- "The bananas look bruised." Nothing says how much, so the agent asks
+  before it raises anything. Bananas are sold by weight: answer "about 3 kg";
+  an answer like "8 hands" is asked again in kg.
 
 The agent's numbers come from the same code as the floor page; it does not
 estimate them. A Rovo skill (`produce-floor-rules`) explains the rules behind
@@ -184,7 +201,7 @@ in [PRIVACY.md](PRIVACY.md).
 ## Notes
 
 - Store times follow the demo store's time zone (Australia/Sydney).
-- Five of the six actions are also exposed as MCP tools (`rovo:mcp`): the
+- Five of the seven actions are also exposed as MCP tools (`rovo:mcp`): the
   markdown list, shrink report, shift handover, zone status and recording a
-  decision. Raising a report stays in Rovo chat. An external MCP client may
-  need a site admin to turn the app's tools on first.
+  decision. Checking and raising a report stay in Rovo chat. An external MCP
+  client may need a site admin to turn the app's tools on first.

@@ -77,7 +77,9 @@ test('connecting a project adds a request type that needs only a summary, as the
   assert.equal(out.requestType.created, true);
   // Jira leaves a new type off the portal; the answer says what to do.
   assert.equal(out.requestType.onPortal, false);
-  assert.match(out.requestType.note, /Project settings > Request types/);
+  // It sits under Unassigned: a category first, then a portal group.
+  assert.equal(out.requestType.unassigned, true);
+  assert.equal(out.requestType.note, '"Report a floor problem" is not on the customer portal yet. In Project settings > Request types it is under Unassigned: assign it to a category such as Service requests, then set its portal group from the row menu.');
   // Connecting again finds it instead of adding a second one.
   const again = await call(floorHandler, 'useProject', { id: '10000' });
   assert.equal(again.requestType.id, made.id);
@@ -101,6 +103,18 @@ test('a portal type that already needs only a summary is used when adding one is
   assert.equal(out.requestType.onPortal, true);
   assert.match(out.requestType.note, /Only a service desk admin/);
   assert.equal((await storage.getConfig()).requestTypeId, '9');
+});
+
+test('a hidden type the app did not add is only asked onto a portal group', T, async () => {
+  fakes.reset();
+  fakes.jira.projects = [{ id: '10000', key: 'PF', name: 'Produce Floor' }];
+  fakes.jira.desks = [{ id: '7', projectId: '10000' }];
+  fakes.jira.requestTypes = structuredClone(FACILITIES);
+  fakes.jira.override = ({ method, url }) => (method === 'POST' && url.pathname.endsWith('/requesttype') ? { status: 403, body: { errorMessages: ['no'] } } : undefined);
+  const out = await call(floorHandler, 'useProject', { id: '10000' });
+  assert.equal(out.requestType.id, '5');
+  assert.equal(out.requestType.unassigned, undefined);
+  assert.match(out.requestType.note, /"Emailed request" is not on the customer portal yet\. Add it to a portal group in Project settings > Request types\.$/);
 });
 
 test('with no type that needs only a summary, the project still connects and says what to add', T, async () => {

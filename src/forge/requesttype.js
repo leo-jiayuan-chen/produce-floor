@@ -12,6 +12,17 @@ const isOurs = (t) => String(t.name).trim().toLowerCase() === FLOOR_REQUEST_TYPE
 const onPortal = (t) => t.groupIds.length > 0;
 
 /**
+ * What to do about a type that is not on the portal. One the app added sits
+ * under Unassigned, where Jira offers no portal group until it has a category.
+ */
+const offPortal = (t) => (isOurs(t)
+  ? {
+    unassigned: true,
+    note: `"${t.name}" is not on the customer portal yet. In Project settings > Request types it is under Unassigned: assign it to a category such as Service requests, then set its portal group from the row menu.`,
+  }
+  : { note: `"${t.name}" is not on the customer portal yet. Add it to a portal group in Project settings > Request types.` });
+
+/**
  * Find or make a request type that needs only a summary (a description may be
  * asked for, not required). In order: ours if it is already there; ours,
  * created now (with `create`, as a service desk admin); any existing one that
@@ -34,7 +45,7 @@ export async function floorRequestType(serviceDeskId, { as = 'user', create = tr
     created,
     onPortal: onPortal(t),
     fields: (fieldsOf.get(t.id) ?? []).map((f) => f.fieldId),
-    ...(onPortal(t) ? {} : { note: `"${t.name}" is not on the customer portal yet. Add it to a portal group in Project settings > Request types.` }),
+    ...(onPortal(t) ? {} : offPortal(t)),
   });
 
   const ours = types.find(isOurs);

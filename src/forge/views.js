@@ -36,7 +36,7 @@ const duplicateRef = (state, r) => {
  * not counted, alerted or pinned a second time. Once the original is closed
  * the duplicate stands on its own.
  */
-const heldBack = (state, r) => {
+export const heldBack = (state, r) => {
   if (!r.duplicateOf) return false;
   const original = state.reports.find((x) => x.id === r.duplicateOf);
   return Boolean(original && isUnresolved(original));
@@ -85,6 +85,16 @@ export function describeReport(state, r) {
   return HAZARD_TEXT[r.kind] ?? 'Hazard';
 }
 
+/** Minutes as people say them: "45 min", "3 h 20 min", "7 days 5 h". */
+export function durationText(minutes) {
+  const m = Math.max(0, Math.round(minutes));
+  if (m < 60) return `${m} min`;
+  if (m < 24 * 60) return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+  const days = Math.floor(m / (24 * 60));
+  const hours = Math.floor((m % (24 * 60)) / 60);
+  return `${days} day${days === 1 ? '' : 's'}${hours ? ` ${hours} h` : ''}`;
+}
+
 /** "06:00" if it is today in the store, "Wed 06:00" if it is another day. */
 function dayClock(at, now, store) {
   const tz = storeTimeZone(store);
@@ -101,7 +111,7 @@ export function dueState(state, r, now) {
   }
   const left = Math.round(minutesBetween(now, r.dueAt));
   const at = clockTime(r.dueAt, state.store);
-  if (isOverdue(r, now)) return { s: 'over', at, late: -left };
+  if (isOverdue(r, now)) return { s: 'over', at, late: -left, lateText: durationText(-left) };
   return { s: left <= 10 ? 'soon' : 'ok', at, left };
 }
 
@@ -126,7 +136,7 @@ function reportRow(state, r, now) {
     what: describeReport(state, r),
     zone: zoneLabel(state, r.zoneId),
     status: r.status,
-    due: due.s === 'paused' ? `waiting for delivery${due.at ? ` at ${due.at}` : ''}` : due.s === 'over' ? `overdue by ${due.late} min` : `due ${due.at}`,
+    due: due.s === 'paused' ? `waiting for delivery${due.at ? ` at ${due.at}` : ''}` : due.s === 'over' ? `overdue by ${due.lateText}` : `due ${due.at}`,
     assignee: staffName(state, r.assigneeId) ?? 'nobody yet',
     atRisk: r.atRiskCents > 0 ? { ...money(r.atRiskCents), kind: r.atRiskKind } : null,
     possibleDuplicateOf: duplicateRef(state, r),
@@ -153,7 +163,8 @@ export function resolveZone(state, text) {
   return product ? zones.find((z) => z.id === product.zoneId) ?? null : null;
 }
 
-const zoneChoices = (state) => state.zones.map((z) => ({ id: z.id, name: z.name, code: zoneGeometry(z).code }));
+// Zone names only: the map codes (F-3, CH-A) mean nothing to the person asking.
+const zoneChoices = (state) => state.zones.map((z) => z.name);
 
 function markdownRow(state, item) {
   const options = batchDecisions(state, item);
@@ -266,7 +277,7 @@ export function handoverView(state, { now }) {
       items: z.items.map((i) => {
         const r = byRef.get(i.id);
         const dup = duplicateRef(state, r);
-        return `${refOf(r)} ${describeReport(state, r)} (${i.priority}${i.overdue ? `, ${i.minutesOverdue} min overdue` : ''}${dup ? `, possible duplicate of ${dup}` : ''})`;
+        return `${refOf(r)} ${describeReport(state, r)} (${i.priority}${i.overdue ? `, ${durationText(i.minutesOverdue)} overdue` : ''}${dup ? `, possible duplicate of ${dup}` : ''})`;
       }),
     })),
     waitingForDelivery: h.waiting.map((w) => ({
@@ -291,13 +302,35 @@ export function zoneView(state, { now, zone }) {
   const open = items.filter(isOpen);
   return {
     zone: z.name,
-    code: zoneGeometry(z).code,
     openCount: open.length,
     overdueCount: open.filter((r) => isOverdue(r, now)).length,
     atRisk: money(sumCents(items.map((r) => countedCents(state, r))) + sumCents(md.map((i) => i.atRiskCents))),
     items: items.map((r) => reportRow(state, r, now)),
+    damagedByProduct: damagedByProduct(state, items),
     nearExpiry: md.map((i) => markdownRow(state, i)),
   };
+}
+
+/**
+ * Open damage per product, for "dump all the strawberries": the reports to
+ * act on and their stock, counted once. A suspected repeat of a report that
+ * is still open is listed apart; its stock is the original's.
+ */
+function damagedByProduct(state, items) {
+  const byProduct = new Map();
+  for (const r of items.filter((x) => x.type === 'damaged' && isOpen(x))) {
+    const entry = byProduct.get(r.productId) ?? { reports: [], qty: 0, possibleDuplicates: [] };
+    if (heldBack(state, r)) entry.possibleDuplicates.push(refOf(r));
+    else {
+      entry.reports.push(refOf(r));
+      entry.qty += r.qty ?? 0;
+    }
+    byProduct.set(r.productId, entry);
+  }
+  return [...byProduct].map(([productId, e]) => {
+    const p = getProduct(state.products, productId);
+    return { product: p?.name ?? productId, qty: qtyText(Math.round(e.qty * 100) / 100, p?.unit ?? 'each'), reports: e.reports, possibleDuplicates: e.possibleDuplicates };
+  });
 }
 
 /* ---------- floor map ---------- */
@@ -386,6 +419,7 @@ export function floorView(state, { now, config = {} }) {
       atRisk: money(sumCents(items.map((i) => i.counted)) + sumCents(markdown.map((m) => m.cents))),
       open: openItems.length,
       overdue: openItems.filter((i) => i.due.s === 'over').length,
+      longestOverdue: durationText(Math.max(0, ...openItems.filter((i) => i.due.s === 'over').map((i) => i.due.late))),
       waiting: items.filter((i) => i.status === 'waiting').length,
     },
     items,

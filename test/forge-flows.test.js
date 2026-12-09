@@ -529,7 +529,7 @@ test('a link Jira refuses is tried once, and the reply still goes out', T, async
 
 test('a duplicate of a demo report, which has no Jira request, gets no link', T, async () => {
   await setUp();
-  const dup = await raised('PF-41', { type: 'damaged', zoneId: 'z-berries', productId: 'strawberry', qty: 2, grade: 'C' });
+  const dup = await raised('PF-41', { type: 'damaged', zoneId: 'z-berries', productId: 'blueberry', qty: 2, grade: 'C' });
   assert.match(dup.duplicateOf, /^R-\d+$/);
   assert.equal(dup.jira.link, undefined);
   assert.equal(linkCalls().length, 0);

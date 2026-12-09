@@ -40,7 +40,7 @@ test('a hazard closes with one decision and leaves no ledger entry', () => {
 
 test('grade C damage can only be dumped and books the full cost as shrink', () => {
   const s = state();
-  const straw = s.samples.find((r) => r.productId === 'strawberry');
+  const straw = s.samples.find((r) => r.productId === 'blueberry');
   assert.deepEqual(reportDecisions(s, straw).map((d) => d.key), ['dump']);
   assert.throws(() => decideReport(s, { ref: straw.id, decision: 'markdown50', by: 'S01', at: NOW, ledgerId: 'L-T2' }), RangeError);
   const out = decideReport(s, { ref: straw.id, by: 'S01', at: NOW, ledgerId: 'L-T2' });
@@ -51,7 +51,7 @@ test('grade C damage can only be dumped and books the full cost as shrink', () =
 
 test('the recommended option comes first for graded damage', () => {
   const s = state();
-  const banana = s.samples.find((r) => r.productId === 'banana');
+  const banana = s.samples.find((r) => r.productId === 'truss-tomato');
   const keys = reportDecisions(s, banana).map((d) => d.key);
   assert.equal(keys[0], banana.recommendation.key);
   assert.ok(!keys.includes('dump'));
@@ -59,7 +59,7 @@ test('the recommended option comes first for graded damage', () => {
 
 test('a suspected duplicate closes as a duplicate first, with no second write-off', () => {
   const s = state();
-  const straw = s.samples.find((r) => r.productId === 'strawberry');
+  const straw = s.samples.find((r) => r.productId === 'blueberry');
   const dup = { ...straw, id: 'R-9001', duplicateOf: straw.id };
   s.reports.push(dup);
   assert.deepEqual(reportDecisions(s, dup).map((d) => d.key), ['duplicate', 'dump']);
@@ -179,7 +179,7 @@ test('a gap with nothing left suggests waiting for the delivery first', () => {
 
 test('the decision is kept on the report, and a write-off from a Jira request carries its key', () => {
   const s = state();
-  const straw = s.samples.find((r) => r.productId === 'strawberry');
+  const straw = s.samples.find((r) => r.productId === 'blueberry');
   s.reports = s.reports.map((r) => (r.id === straw.id ? { ...r, issueKey: 'PF-3' } : r));
   const out = decideReport(s, { ref: 'pf-3', by: 'S01', at: NOW, ledgerId: 'L-T5' });
   assert.equal(out.report.decision, 'dump');

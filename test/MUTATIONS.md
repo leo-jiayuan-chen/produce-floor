@@ -458,3 +458,75 @@ What the fakes cannot show:
   "duplicates" the other: the docs call it the "from" issue for the link's
   comment, and JRACLOUD-98338 says that comment lands on the inwardIssue.
   Not checked on the live site.
+
+## Round 4 (after the live Rovo run)
+
+12/9. Rows 245-293 change the fixes made after the live Rovo run on
+one-atlas-gvub (`.notes/rovo-run-1209.md`): reading empty shelves, zone
+words and quantities from text (`parse.js`), the read-only check action,
+the zone list and notes, the assignee line and the guard on suspected
+repeats (`actions.js`), durations, zone codes and damage per product
+(`views.js`), the set-up note (`requesttype.js`) and the demo samples that
+keep clear of the README's examples (`samples.js`). Same method as rounds 2
+and 3, `forge-*` tests only. 47 of 49 were killed on the first run. 258 got
+a test and was killed on the second run; 261 was an extra call that could
+never change anything (the panel already sets the hazard kind), so the call
+was removed rather than tested. The whole suite is 361 tests.
+
+| # | File | Mutation | Change | Killed by | Result |
+|---|------|----------|--------|-----------|--------|
+| 245 | `forge/parse.js` | "No more", "nothing left", "all gone" not a gap | three words dropped from the gap words | plain ways of saying a shelf is empty are read as a gap (+5 more) | killed (6 failing) |
+| 246 | `forge/parse.js` | Out of date read as an empty shelf | `out of (?!date\b)` → `out of ` | plain ways of saying a shelf is empty are read as a gap | killed (1 failing) |
+| 247 | `forge/parse.js` | "Out of avocados" not a gap | the `out of` pattern deleted | plain ways of saying a shelf is empty are read as a gap | killed (1 failing) |
+| 248 | `forge/parse.js` | Plain "salad" names no zone | `salads?` dropped from the herbs words | zone words people use: salad cooler, … (+3 more) | killed (4 failing) |
+| 249 | `forge/parse.js` | Bagged salads read as herbs | `bagged salads?` dropped | zone words people use: salad cooler, … | killed (1 failing) |
+| 250 | `forge/parse.js` | Salad veg read as herbs | `salad veg(etables)?` dropped | zone words people use: salad cooler, … | killed (1 failing) |
+| 251 | `forge/parse.js` | Product's own zone noted as another | `id !== product.zoneId &&` deleted | a zone named apart from the product's own is noted, … | killed (1 failing) |
+| 252 | `forge/parse.js` | Product name counted as a zone named | text with the product's words taken out → whole text | a zone named apart from the product's own is noted, … | killed (1 failing) |
+| 253 | `forge/parse.js` | "8 hands" taken as 8 kg | kg fit test → `true` | a quantity in a unit the product is not sold in is asked again, not guessed | killed (1 failing) |
+| 254 | `forge/parse.js` | Bare number refused for kg | `!word \|\| KG_WORDS.test(word)` → `KG_WORDS.test(word)` | a quantity in a unit … | killed (1 failing) |
+| 255 | `forge/parse.js` | "2 kg" of punnets taken as 2 punnets | count fit test → `true` | a quantity in a unit … | killed (1 failing) |
+| 256 | `forge/parse.js` | Bay number read as a quantity | bay and aisle numbers no longer taken out | a quantity in a unit … | killed (1 failing) |
+| 257 | `forge/parse.js` | A number with a unit no longer preferred | `if (KG_WORDS.test(word) \|\| COUNT_WORDS.test(word)) return { qty: n };` → (deleted) | a quantity in a unit … | killed (1 failing) |
+| 258 | `forge/parse.js` | Other-type text fills the panel's quantity | `(!fromText.report.type \|\| fromText.report.type === 'damaged')` → `true` | a quantity in a unit … | killed (1 failing; test added after this survived the first run) |
+| 259 | `forge/parse.js` | Panel damage asks a plain quantity | `said ??= q.said;` → (deleted) | a quantity in a unit … | killed (1 failing) |
+| 260 | `forge/parse.js` | Panel hazard of unknown kind asks its kind | `hazardKind(report);` → (deleted) | a hazard asks only which zone | killed (1 failing) |
+| 261 | `forge/parse.js` | Merged hazard of unknown kind asks its kind | `hazardKind(merged);` → (deleted) | — | **survived** (equivalent; the call was removed) |
+| 262 | `forge/parse.js` | Exactly the cap refused | `report.qty > maxReportQty(unit)` → `>=` | a quantity too big for one report is asked again, not triaged | killed (1 failing) |
+| 263 | `forge/parse.js` | Zone asked as "where on the floor" | `'which zone'` → `'where on the floor'` | checking a report raises nothing, … (+4 more) | killed (5 failing) |
+| 264 | `forge/actions.js` | Incomplete report checked as complete | `complete: read.missing.length === 0` → `true` | checking a report raises nothing, … | killed (1 failing) |
+| 265 | `forge/actions.js` | Zones listed when the zone is known | `missing.includes('which zone') ?` → `true ?` | checking a report raises nothing, … | killed (1 failing) |
+| 266 | `forge/actions.js` | Zones not listed when missing | `missing.includes('which zone') ?` → `false ?` | checking a report raises nothing, …; raising a report with no zone lists the zones, … | killed (2 failing) |
+| 267 | `forge/actions.js` | Zone note dropped from the check | `...(note ? { note } : {})` → (deleted) | checking a report raises nothing, …; raising a report with no zone lists the zones, … | killed (2 failing) |
+| 268 | `forge/actions.js` | Zone note dropped from the raised report | `...(read.reply.note ? …)` → (deleted) | raising a report with no zone lists the zones, … | killed (1 failing) |
+| 269 | `forge/actions.js` | Unlinked assignee not explained | `if (assignee && !linked)` → `if (false)` | the reply says when the roster names someone Jira cannot show as the assignee | killed (1 failing) |
+| 270 | `forge/actions.js` | Refused assignment not explained | `else if (assignee && r.jira?.assignee !== 'ok')` → `else if (false)` | the reply says when the roster names someone … | killed (1 failing) |
+| 271 | `forge/actions.js` | Stock booked on a suspected repeat | `if (target?.type === 'damaged' && heldBack(state, target))` → `if (false)` | stock is not booked on a suspected repeat unless the person says it is separate | killed (1 failing) |
+| 272 | `forge/actions.js` | "Separate stock" ignored | `&& !yes(input(payload, 'separate'))` → (deleted) | stock is not booked on a suspected repeat … | killed (1 failing) |
+| 273 | `forge/actions.js` | Closing as a duplicate asks first | `chosen !== 'duplicate' &&` → (deleted) | stock is not booked on a suspected repeat … | killed (1 failing) |
+| 274 | `forge/actions.js` | No decision asks first | `chosen &&` → (deleted) | stock is not booked on a suspected repeat … | killed (1 failing) |
+| 275 | `forge/actions.js` | Hazard repeat asks first | `target?.type === 'damaged' &&` → (deleted) | stock is not booked on a suspected repeat … | killed (1 failing) |
+| 276 | `forge/views.js` | An hour shown as 60 min | `m < 60` → `m <= 60` | long waits read in hours and days, not thousands of minutes | killed (1 failing) |
+| 277 | `forge/views.js` | A day shown in hours | `m < 24 * 60` → `m <= 24 * 60` | long waits read in hours and days, … | killed (1 failing) |
+| 278 | `forge/views.js` | "1 h 0 min" | minutes always shown | long waits read in hours and days, … | killed (1 failing) |
+| 279 | `forge/views.js` | "1 days" | day always plural | long waits read in hours and days, … | killed (1 failing) |
+| 280 | `forge/views.js` | "2 days 0 h" | hours always shown | long waits read in hours and days, … | killed (1 failing) |
+| 281 | `forge/views.js` | Floor page gets no overdue text | `lateText` dropped from `dueState` | long waits read in hours and days, … | killed (1 failing) |
+| 282 | `forge/views.js` | Zone status overdue in minutes | `overdue by ${due.lateText}` → `overdue by ${due.late} min` | long waits read in hours and days, … | killed (1 failing) |
+| 283 | `forge/views.js` | Handover overdue in minutes | `durationText(i.minutesOverdue)` → `${i.minutesOverdue} min` | long waits read in hours and days, … | killed (1 failing) |
+| 284 | `forge/views.js` | Zone list carries map codes | zone names → `{ id, name, code }` | zone status shows items with their next step; an unknown zone asks back | killed (1 failing) |
+| 285 | `forge/views.js` | Zone status carries the map code | `code: zoneGeometry(z).code` added back | zone status shows items …; an unknown zone asks back | killed (1 failing) |
+| 286 | `forge/views.js` | Repeat kept apart after its original closed | `heldBack(state, r)` → `r.duplicateOf` | damage per product counts each report once and lists suspected repeats apart | killed (1 failing) |
+| 287 | `forge/views.js` | Per-product quantity not summed | `entry.qty += r.qty ?? 0;` → (deleted) | damage per product counts each report once … | killed (1 failing) |
+| 288 | `forge/views.js` | Longest overdue not given | `longestOverdue` → `'0 min'` | long waits read in hours and days, … | killed (1 failing) |
+| 289 | `forge/requesttype.js` | Any hidden type said to be under Unassigned | `isOurs(t) ?` → `true ?` | a hidden type the app did not add is only asked onto a portal group | killed (1 failing) |
+| 290 | `forge/requesttype.js` | The app's own type gets the one-step note | `isOurs(t) ?` → `false ?` | connecting a project adds a request type that needs only a summary, … | killed (1 failing) |
+| 291 | `forge/samples.js` | History not kept clear of the examples | `...EXAMPLE_FIELDS` dropped from `SAMPLE_FIELDS` | no README example is a repeat of a demo report, whenever the demo is loaded | killed (1 failing) |
+| 292 | `forge/samples.js` | Strawberry sample again | blueberry sample → strawberry | no README example is a repeat of a demo report, … (+14 more) | killed (15 failing) |
+| 293 | `forge/samples.js` | Avocado sample again | mango gap sample → avocado in Tomatoes & Avocados | no README example is a repeat of a demo report, … (+3 more) | killed (4 failing) |
+
+Not covered by a test: the floor page itself (`static/floor/src/main.js`)
+now shows `lateText` and `longestOverdue` and links an unassigned request
+type to `/settings/request-types/unassigned`. The page has no unit tests;
+the link was opened by hand on one-atlas-gvub and lands on the Unassigned
+request types list.

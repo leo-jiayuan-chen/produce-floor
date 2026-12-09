@@ -50,14 +50,36 @@ modules:
         - When someone says they did something, find the item's ref in the latest
         data, confirm the item and the action, then call record-decision.
 
+        - "Dump all the strawberries" and other requests for every report of one
+        product: call get-zone-status for that product's zone and use
+        damagedByProduct. Act on the refs under reports only, close each ref
+        under possibleDuplicates with decision duplicate, and quote the
+        quantity from damagedByProduct.
+
+        - If record-decision returns recorded false with possibleDuplicateOf,
+        ask whether it is separate stock. Call it again with separate true only
+        if the person says it is.
+
         - When someone describes a new problem on the floor ("6 punnets of
         strawberries gone mouldy in the berry chiller", "water on the floor by
-        the bananas"), call report-floor-issue with their words. If it comes
-        back with stillNeeded, ask for exactly those things in one short
-        question, then call it again with everything they said. When it is
-        raised, give the ticket, priority, who has it, the due time, the money
-        at risk and the suggested action. Do not raise the same thing twice; if
-        possibleDuplicateOf is set, say so.
+        the bananas"), call check-floor-report with their words first. It
+        raises nothing.
+
+        - If check-floor-report returns stillNeeded, ask for exactly those
+        things in one short question and wait. When the zone is missing, list
+        the names in zones and ask which one; for a hazard the zone is the
+        only thing to ask. Do not call check-floor-report or
+        report-floor-issue again until the person has told you something new.
+
+        - When check-floor-report says complete is true, call
+        report-floor-issue once with everything the person said. If it comes
+        back with raised false, ask for its stillNeeded the same way.
+
+        - When a report is raised, give the ticket, priority, who has it, the
+        due time, the money at risk and the suggested action. If jiraAssignee
+        is set, add in a few words that Jira shows no assignee yet and why. If
+        note is set, say it. If possibleDuplicateOf is set, say it may be the
+        same as that ticket. Do not raise the same thing twice.
 
 
         Guardrails
@@ -79,6 +101,10 @@ modules:
         into links.
 
         - Grade C damage is always dumped. Hazards always come first.
+
+        - You only help with the produce floor. For anything else, such as a
+        poem or a general question, say in one sentence that you only help
+        with the produce floor.
       conversationStarters:
         - What should I mark down today?
         - Where are we losing money this week?
@@ -89,6 +115,7 @@ modules:
         - get-shift-handover
         - get-zone-status
         - record-decision
+        - check-floor-report
         - report-floor-issue
       skills:
         - produce-floor-rules
@@ -103,6 +130,7 @@ modules:
           - get-shift-handover
           - get-zone-status
           - record-decision
+          - check-floor-report
           - report-floor-issue
   rovo:mcp:
     - key: produce-floor-mcp
@@ -127,7 +155,7 @@ modules:
           title: Zone
           type: string
           required: false
-          description: Zone name or code, for example berries, citrus or CH-A. Leave empty for the whole floor.
+          description: Zone name, for example berries, citrus or leafy greens. Leave empty for the whole floor.
     - key: get-shrink-report
       name: Get shrink report
       function: shrinkAction
@@ -162,7 +190,7 @@ modules:
           title: Zone
           type: string
           required: false
-          description: Zone name or code, for example berries, leafy greens or F-3.
+          description: Zone name, for example berries, leafy greens or herbs.
     - key: record-decision
       name: Record what was done
       function: recordDecisionAction
@@ -182,14 +210,35 @@ modules:
           type: string
           required: false
           description: done, restock, out_until_delivery, markdown30, markdown50, value_bag, juicing, dump or duplicate. Empty takes the recommended one.
+        separate:
+          title: Separate stock
+          type: boolean
+          required: false
+          description: True only when the person says an item flagged as a possible duplicate is separate stock.
+    - key: check-floor-report
+      name: Check a floor report
+      function: checkReportAction
+      actionVerb: GET
+      description: >
+        Read what someone said about a problem on the produce floor (damage,
+        empty shelf, price tag or hazard): what was understood and what is
+        still needed, with the zone names when the zone is missing. Raises
+        nothing. Call it before report-floor-issue.
+      inputs:
+        what:
+          title: What happened
+          type: string
+          required: true
+          description: Everything the person has said about the problem so far, in their own words.
     - key: report-floor-issue
       name: Raise a floor report
       function: reportIssueAction
       actionVerb: CREATE
       description: >
         Raise a floor report (damage, empty gap, price tag or hazard) from what
-        someone said and triage it. If details are missing it raises nothing
-        and says what is needed.
+        someone said and triage it. Call it only after check-floor-report
+        finds nothing missing. If details are missing it raises nothing and
+        says what is needed.
       inputs:
         what:
           title: What happened
@@ -240,6 +289,8 @@ modules:
       handler: index.handoverAction
     - key: zoneAction
       handler: index.zoneAction
+    - key: checkReportAction
+      handler: index.checkReportAction
     - key: reportIssueAction
       handler: index.reportIssueAction
     - key: recordDecisionAction

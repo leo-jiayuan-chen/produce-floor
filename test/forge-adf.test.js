@@ -28,17 +28,17 @@ test('times are shown in the store time zone', () => {
 });
 
 test('the triage note carries priority, due time, the action, money and reasons', () => {
-  const straw = samples.find((r) => r.productId === 'strawberry');
+  const straw = samples.find((r) => r.productId === 'blueberry');
   const body = flat(triageComment(straw, { store: data.store, staff: data.staff, suggestion: 'Dump', assignedInJira: false }));
   assert.match(body, /^P2 · High · respond by \d\d:\d\d \(30 min\)/);
   assert.match(body, /Do: Dump/);
-  assert.match(body, /At risk: \$14\.88 at cost/);
+  assert.match(body, /At risk: \$14\.40 at cost/);
   assert.match(body, /On it: Aisha Rahman \(no Jira account linked/);
   for (const r of straw.reasons) assert.ok(body.includes(r));
 
   const gap = samples.find((r) => r.type === 'gap');
   const gapBody = flat(triageComment(gap, { store: data.store, staff: data.staff, suggestion: 'Restock', assignedInJira: true }));
-  assert.match(gapBody, /Lost sales if left: ~\$25\.00/);
+  assert.match(gapBody, /Lost sales if left: ~\$18\.00/);
   assert.match(gapBody, /Assignee: Aisha Rahman/);
 
   const price = samples.find((r) => r.type === 'price');
@@ -68,7 +68,7 @@ test('a dump note does not claim money recovered', () => {
 
 test('the triage note: two hours reads as 2 h, a hazard has no money line, a possible duplicate is named', () => {
   const ctx = { store: data.store, staff: data.staff, suggestion: 'Dump', assignedInJira: false };
-  const straw = samples.find((r) => r.productId === 'strawberry');
+  const straw = samples.find((r) => r.productId === 'blueberry');
   assert.match(flat(triageComment({ ...straw, slaMinutes: 120 }, ctx)), /\(2 h\)/);
   assert.match(flat(triageComment({ ...straw, duplicateOf: 'PF-3' }, ctx)), /Possible duplicate of PF-3: the money at risk is counted there, not again here/);
   assert.doesNotMatch(flat(triageComment(straw, ctx)), /Possible duplicate/);
@@ -100,9 +100,9 @@ test('a report read from the text says what was understood, in one line', () => 
   assert.equal(readFromText({ type: 'hazard', zoneId: 'z-tropical', kind: 'wet_floor' }, catalog), 'Bananas & Tropical · hazard, wet floor');
   assert.equal(readFromText({ type: 'hazard', zoneId: 'z-tropical', kind: 'other' }, catalog), 'Bananas & Tropical · hazard');
 
-  const straw = samples.find((r) => r.productId === 'strawberry');
+  const straw = samples.find((r) => r.productId === 'blueberry');
   const ctx = { store: data.store, staff: data.staff, suggestion: 'Dump', assignedInJira: false, ...catalog };
-  const line = /Read from your text: 6 punnets · Strawberries 250 g · Chilled Berries & Cherries · damaged, grade C\n/;
+  const line = /Read from your text: 6 punnets · Blueberries 125 g · Chilled Berries & Cherries · damaged, grade C\n/;
   assert.match(flat(triageComment({ ...straw, parsedFrom: 'text' }, ctx)), line);
   assert.match(flat(triageComment({ ...straw, parsedFrom: 'text+reply' }, ctx)), line);
   // Second line, under the priority.

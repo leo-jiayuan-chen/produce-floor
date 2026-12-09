@@ -4,7 +4,7 @@ import { createDemoStore } from '../src/domain/seed.js';
 import { SAMPLE_FIELDS, sampleReports } from '../src/forge/samples.js';
 import { decideReport } from '../src/forge/ops.js';
 import { markdownList } from '../src/domain/expiry.js';
-import { describeReport, dueState, floorView, handoverView, liveReports, markdownView, resolveZone, shrinkView, zoneView } from '../src/forge/views.js';
+import { describeReport, dueState, durationText, floorView, handoverView, liveReports, markdownView, resolveZone, shrinkView, zoneView } from '../src/forge/views.js';
 
 const NOW = '2026-12-02T03:15:00.000Z'; // Wed 14:15 Sydney
 
@@ -31,8 +31,8 @@ test('zones resolve from ids, codes, names, words and products', () => {
 test('reports read as short phrases', () => {
   const s = state();
   const text = (pred) => describeReport(s, s.reports.find(pred));
-  assert.equal(text((r) => r.productId === 'strawberry' && r.source === 'demo'), '6 punnets Strawberries 250 g, grade C');
-  assert.equal(text((r) => r.type === 'gap' && r.productId === 'avocado' && r.source === 'demo'), 'Hass Avocados gap, 3 facings empty');
+  assert.equal(text((r) => r.productId === 'blueberry' && r.source === 'demo'), '6 punnets Blueberries 125 g, grade C');
+  assert.equal(text((r) => r.type === 'gap' && r.productId === 'mango' && r.source === 'demo'), 'Kensington Pride Mangoes gap, 3 facings empty');
   assert.equal(text((r) => r.type === 'hazard' && r.source === 'demo'), 'Wet floor');
 });
 
@@ -77,18 +77,56 @@ test('the handover lists what to do first and who is on', () => {
 test('zone status shows items with their next step; an unknown zone asks back', () => {
   const s = state();
   const z = zoneView(s, { now: NOW, zone: 'berries' });
-  assert.equal(z.code, 'F-3');
-  const straw = z.items.find((i) => i.what.startsWith('6 punnets Strawberries'));
+  // No map codes ("F-3") in what the agent reads.
+  assert.equal(z.zone, 'Chilled Berries & Cherries');
+  assert.doesNotMatch(JSON.stringify(z), /"code"|\bF-3\b/);
+  const straw = z.items.find((i) => i.what.startsWith('6 punnets Blueberries'));
   assert.equal(straw.nextStep[0].decision, 'dump');
   assert.ok(straw.due.startsWith('overdue') || straw.due.startsWith('due'));
   const ask = zoneView(s, { now: NOW });
   assert.equal(ask.needZone, true);
-  assert.equal(ask.zones.length, s.zones.length);
+  assert.deepEqual(ask.zones, s.zones.map((x) => x.name));
+  assert.deepEqual(markdownView(s, { now: NOW, zone: 'deli' }).zones, s.zones.map((x) => x.name));
+});
+
+test('long waits read in hours and days, not thousands of minutes', () => {
+  assert.equal(durationText(0), '0 min');
+  assert.equal(durationText(59), '59 min');
+  assert.equal(durationText(60), '1 h');
+  assert.equal(durationText(125), '2 h 5 min');
+  assert.equal(durationText(24 * 60 - 1), '23 h 59 min');
+  assert.equal(durationText(24 * 60), '1 day');
+  assert.equal(durationText(10420), '7 days 5 h');
+  assert.equal(durationText(2 * 24 * 60 + 30), '2 days');
+  const s = state();
+  const hazard = s.reports.find((r) => r.type === 'hazard' && r.source === 'demo');
+  const late = { ...hazard, dueAt: new Date(Date.parse(NOW) - 10420 * 60_000).toISOString() };
+  assert.deepEqual(dueState(s, late, NOW), { s: 'over', at: dueState(s, late, NOW).at, late: 10420, lateText: '7 days 5 h' });
+  const withLate = { ...s, reports: s.reports.map((r) => (r === hazard ? late : r)) };
+  const zone = zoneView(withLate, { now: NOW, zone: hazard.zoneId });
+  assert.equal(zone.items.find((i) => i.ref === hazard.id).due, 'overdue by 7 days 5 h');
+  const f = floorView(withLate, { now: NOW });
+  assert.equal(f.kpis.longestOverdue, '7 days 5 h');
+  assert.ok(handoverView(withLate, { now: NOW }).openByZone.some((g) => g.items.some((t) => t.includes('7 days 5 h overdue'))));
+});
+
+test('damage per product counts each report once and lists suspected repeats apart', () => {
+  const s = state();
+  const blue = s.reports.find((r) => r.productId === 'blueberry' && r.source === 'demo');
+  const repeat = { ...blue, id: 'R-9001', createdAt: NOW, duplicateOf: blue.id };
+  const second = { ...blue, id: 'R-9002', createdAt: NOW, qty: 2 };
+  const z = zoneView({ ...s, reports: [...s.reports, repeat, second] }, { now: NOW, zone: 'berries' });
+  const row = z.damagedByProduct.find((p) => p.product === 'Blueberries 125 g');
+  assert.deepEqual(row, { product: 'Blueberries 125 g', qty: '8 punnets', reports: [blue.id, 'R-9002'], possibleDuplicates: ['R-9001'] });
+  // Once the original is closed, the repeat stands on its own.
+  const closed = { ...s, reports: [...s.reports.map((r) => (r === blue ? { ...r, status: 'done', resolvedAt: NOW } : r)), repeat] };
+  assert.deepEqual(zoneView(closed, { now: NOW, zone: 'berries' }).damagedByProduct.find((p) => p.product === 'Blueberries 125 g'),
+    { product: 'Blueberries 125 g', qty: '6 punnets', reports: ['R-9001'], possibleDuplicates: [] });
 });
 
 test('a suspected duplicate stays on the map, tagged, without counting its stock twice', () => {
   const s = state();
-  const straw = s.reports.find((r) => r.productId === 'strawberry' && r.source === 'demo');
+  const straw = s.reports.find((r) => r.productId === 'blueberry' && r.source === 'demo');
   const before = floorView(s, { now: NOW });
   const withDup = { ...s, reports: [...s.reports, { ...straw, id: 'R-9001', createdAt: NOW, duplicateOf: straw.id }] };
   const f = floorView(withDup, { now: NOW });
@@ -106,7 +144,7 @@ test('a suspected duplicate stays on the map, tagged, without counting its stock
 
 test('once the original is closed, a suspected duplicate counts, alerts and shows on the map like any report', () => {
   const s = state();
-  const straw = s.reports.find((r) => r.productId === 'strawberry' && r.source === 'demo');
+  const straw = s.reports.find((r) => r.productId === 'blueberry' && r.source === 'demo');
   const hazard = s.reports.find((r) => r.type === 'hazard' && r.source === 'demo');
   const close = (r) => ({ ...r, status: 'done', resolvedAt: NOW, resolvedBy: 'S01' });
   const strawDup = { ...straw, id: 'R-9001', createdAt: NOW, duplicateOf: straw.id };

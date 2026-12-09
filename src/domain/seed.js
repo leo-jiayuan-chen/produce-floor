@@ -324,10 +324,11 @@ function overSendForDemo({ stock, products, caseQty, now, store }) {
 
 /**
  * Build the demo store.
- * `liveSamples` are the reports the app adds on top as live work (type, zone,
- * product). The history leaves those alone for long enough before `now` that
- * a sample is never a repeat of a history report, so "Dump the strawberries"
- * always finds the sample first.
+ * `liveSamples` are the reports the app adds on top as live work, and the
+ * ones the README asks people to try (type, zone, product). The history
+ * leaves those alone for long enough before `now` that none is a repeat of a
+ * history report: "Dump the blueberries" finds the sample first, and a first
+ * report of strawberries is a new report.
  * @param {{seed?: number, now: Date|string|number, liveSamples?: {type: string, zoneId: string, productId?: string}[]}} args `now` is required: history runs up to it
  */
 export function createDemoStore({ seed = DEFAULT_SEED, now, liveSamples = [] } = /** @type {any} */ ({})) {

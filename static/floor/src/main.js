@@ -101,7 +101,8 @@ function saveSetupNote(v) {
 UI.setupDone = loadSetupNote();
 const sitePath = (path) => (UI.siteUrl ? UI.siteUrl.replace(/\/$/, '') : '') + path;
 const portalPath = (p) => (p?.portalId ? `/servicedesk/customer/portal/${p.portalId}` : null);
-const requestTypesPath = (p) => `/jira/servicedesk/projects/${encodeURIComponent(p.key)}/settings/request-types`;
+// A request type the app added waits under Unassigned until it has a category.
+const requestTypesPath = (p, unassigned) => `/jira/servicedesk/projects/${encodeURIComponent(p.key)}/settings/request-types${unassigned ? '/unassigned' : ''}`;
 function setupSummary(p, s) {
   const rt = s.requestType;
   const head = `${p.name} (${p.key}) is ${s.created ? 'set up' : 'connected'}.`;
@@ -157,7 +158,7 @@ function stateTag(state) {
   return `<span class="pb ${state}">${icon(st.icon)}${st.label}</span>`;
 }
 function dueChip(d) {
-  if (d.s === 'over') return `<span class="due due-over">${icon('i-clock')}Overdue ${d.late} min</span>`;
+  if (d.s === 'over') return `<span class="due due-over">${icon('i-clock')}Overdue ${esc(d.lateText ?? `${d.late} min`)}</span>`;
   if (d.s === 'paused' && d.due) return `<span class="due due-soon">${icon('i-clock')}Delivery was due ${d.at} · restocked?</span>`;
   if (d.s === 'paused') return `<span class="due due-paused">${d.at ? `Next delivery ${d.at}` : 'Waiting for delivery'}</span>`;
   if (d.s === 'soon') return `<span class="due due-soon">${icon('i-clock')}Due ${d.at} · ${d.left} min</span>`;
@@ -261,14 +262,13 @@ function renderHeader() {
   const md = sum(D.markdown, (m) => m.cents);
   const count = (n) => open.filter((i) => Math.min(i.n, 3) === n).length;
   const over = open.filter((i) => i.due.s === 'over');
-  const longest = Math.max(0, ...over.map((i) => i.due.late));
   $('#kpis').innerHTML = `
     <div class="kpi kpi-risk"><span class="kpi-l">At risk today</span><span class="kpi-v">${D.kpis.atRisk.text}</span>
       <span class="kpi-split" aria-hidden="true">${[['dmg', damaged], ['lost', lost], ['md', md]].map(([k, v]) => (v ? `<i class="sp-${k}" style="flex-grow:${v}"></i>` : '')).join('')}</span>
       <span class="kpi-s"><span><i class="sp-dmg"></i>Damaged <b>${money(damaged)}</b></span><span><i class="sp-lost"></i>Lost sales <b>${money(lost)}</b></span><span><i class="sp-md"></i>Markdown <b>${money(md)}</b></span></span></div>
     <div class="kpi"><span class="kpi-l">Open items</span><span class="kpi-v">${D.kpis.open}</span>
       <span class="kpi-s">${[1, 2, 3].filter((n) => count(n)).map((n) => priBadge(n, ' ' + count(n))).join(' ')}</span></div>
-    <div class="kpi kpi-over${over.length ? ' is-over' : ''}"><span class="kpi-l">Overdue</span><span class="kpi-v">${icon('i-clock')}${D.kpis.overdue}</span><span class="kpi-s">${over.length ? `<span>Longest <b>${longest} min</b></span>` : ''}</span></div>`;
+    <div class="kpi kpi-over${over.length ? ' is-over' : ''}"><span class="kpi-l">Overdue</span><span class="kpi-v">${icon('i-clock')}${D.kpis.overdue}</span><span class="kpi-s">${over.length ? `<span>Longest <b>${esc(D.kpis.longestOverdue)}</b></span>` : ''}</span></div>`;
 }
 
 function renderAlerts() {
@@ -301,7 +301,7 @@ function setupNote(p) {
       <div class="pj-done-t">
         <p>${icon('i-ok')}<span><b>${esc(p.name)} (${esc(p.key)}) is ${s.created ? 'set up' : 'connected'}.</b>${rt?.id ? ` Floor reports go to the request type <b>${esc(rt.name)}</b>.` : ''}</span></p>
         ${portal ? `<p class="pj-link"><span>Customer portal:</span><button type="button" class="lnk" data-act="open" data-url="${esc(portal)}">${esc(sitePath(portal))}</button></p>` : ''}
-        ${rt?.note ? `<p class="pj-next"><b>Next step:</b> <span>${esc(rt.note)}</span> <button type="button" class="lnk" data-act="open" data-url="${esc(requestTypesPath(p))}">Open request types</button></p>` : ''}
+        ${rt?.note ? `<p class="pj-next"><b>Next step:</b> <span>${esc(rt.note)}</span> <button type="button" class="lnk" data-act="open" data-url="${esc(requestTypesPath(p, rt.unassigned))}">Open request types</button></p>` : ''}
       </div>
       <button type="button" class="btn btn-sm" data-act="dismissSetup">Dismiss</button>
     </div>`;

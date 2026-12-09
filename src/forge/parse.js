@@ -1,9 +1,10 @@
 // Turning a portal request into a domain report: first from the structured
 // panel (issue property), else from the summary and description text.
 
+import { formatNumber, formatQty } from '../domain/catalog.js';
 import { GRADES } from '../domain/disposition.js';
 import {
-  HAZARD_KINDS, MAX_FACINGS, MAX_REPORT_QTY, maxReportQty, PRICE_ISSUES, REPORT_TYPES, validateReport,
+  HAZARD_KINDS, MAX_FACINGS, maxReportQty, PRICE_ISSUES, REPORT_TYPES, validateReport,
 } from '../domain/triage.js';
 
 /** Fields the panel submits. Anything else is ignored. */
@@ -41,6 +42,7 @@ export function reportFromPanel(value, ctx) {
   if (report.qty !== undefined) report.qty = num(report.qty);
   if (report.facingsEmpty !== undefined) report.facingsEmpty = num(report.facingsEmpty);
   if (report.productId && !report.zoneId) report.zoneId = ctx.products.find((p) => p.id === report.productId)?.zoneId;
+  hazardKind(report);
   return { report: prune(report), missing: missingFields(report, ctx) };
 }
 
@@ -49,7 +51,7 @@ export function reportFromPanel(value, ctx) {
 const TYPE_WORDS = [
   ['hazard', /\b(spill|spilt|spilled|slip|slippery|puddle|broken crate|broken glass|glass|hazard|trip hazard)\b/],
   ['price', /\b(price|priced|pricing|tag|tags|label|labels|ticket|ticketed|scans?|scanned|scanning|overcharged)\b/],
-  ['gap', /\b(gap|gaps|empty|out of stock|no stock|sold out|run out|ran out|none left|facings?)\b/],
+  ['gap', /\b(gap|gaps|empty|out of stock|no stock|sold out|run out|ran out|none left|nothing left|no more|all gone|facings?)\b|\bout of (?!date\b)[a-z]/],
   ['damaged', /\b(damaged?|bruised?|bruising|mould|mouldy|mold|moldy|rot|rotten|rotting|soft|wilted|wilting|slimy|squashed|crushed|split|leaking|leaky)\b/],
   ['hazard', /\b(wet|leak|drip|dripping|water on the floor)\b/],
 ];
@@ -59,8 +61,6 @@ const GRADE_WORDS = [
   ['B', /\b(soft|wilted|wilting|bruised|bruising|split|marked|near date|tired)\b/],
   ['A', /\b(cosmetic|scuffed|minor|light bruising|slight)\b/],
 ];
-
-const UNIT_WORDS = 'kg|kgs|kilos?|each|ea|x|pcs|pieces|bunch|bunches|punnets?|bags?|packs?';
 
 const singular = (w) => w.replace(/(ies)$/, 'y').replace(/(oes)$/, 'o').replace(/([^s])s$/, '$1');
 
@@ -89,19 +89,62 @@ export function findProduct(text, products) {
   return best?.product;
 }
 
+// Words people use for a zone, most specific first: "salad veg" and "bagged
+// salad" before a plain "salad", which means the herbs and salad multideck.
+// A bare "chiller" or "multideck" could be any of four, so it names none.
 const ZONE_WORDS = [
-  ['z-leafy', /\b(leafy|lettuce|greens|multideck a|bay [123])\b/],
-  ['z-herbs', /\b(herbs?|salad leaves|bay [456])\b/],
-  ['z-prepacked', /\b(pre-?packed|bagged salad|bay [789])\b/],
+  ['z-leafy', /\b(leafy|lettuces?|greens|salad veg(etables)?|multideck a|bays? [123])\b/],
+  ['z-prepacked', /\b(pre-?packed|bagged salads?|salad bags?|cut fruit|multideck c|bays? [789])\b/],
+  ['z-herbs', /\b(herbs?|salad leaves|salads?|multideck b|bays? [456])\b/],
   ['z-tomato', /\b(tomato(es)?|avocados?|avos?)\b/],
-  ['z-berries', /\b(berry|berries|cherries|punnet chiller)\b/],
+  ['z-berries', /\b(berry|berries|cherries|punnet (chiller|fridge|cooler))\b/],
   ['z-citrus', /\b(citrus|kiwi(fruit)?)\b/],
   ['z-tropical', /\b(tropical|bananas?)\b/],
   ['z-apples', /\b(apples?|pears?|fruit run)\b/],
-  ['z-ground', /\b(potato(es)?|onions?|pumpkins?|bulk bins?)\b/],
+  ['z-ground', /\b(potato(es)?|onions?|pumpkins?|spuds|bulk bins?)\b/],
   ['z-entrance', /\b(entrance|seasonal|front table|stone fruit)\b/],
-  ['z-markdown', /\b(markdown|yellow sticker|reduced shelf)\b/],
+  ['z-markdown', /\b(markdown|yellow stickers?|reduced shelf)\b/],
 ];
+
+/** "6 punnets", "2.5 kg", "4 items". */
+const amount = (qty, unit) => (unit === 'each' ? `${formatNumber(qty)} items` : formatQty(qty, unit));
+
+const KG_WORDS = /^(kg|kgs|kilos?|kilograms?)$/;
+const COUNT_WORDS = /^(each|ea|x|pcs|pieces|bunch|bunches|punnets?|bags?|packs?)$/;
+
+/**
+ * The quantity in the product's own unit. A number with a unit that does not
+ * fit ("8 hands" of something sold by the kg, "2 kg" of punnets) is not
+ * turned into one: `said` keeps it so the question can quote it.
+ * @returns {{qty?: number, said?: string}}
+ */
+function readQty(t, unit) {
+  // Pack sizes in product names ("250 g") are not quantities; nor are bay or aisle numbers.
+  const clean = t.replace(/\b\d+\s*g\b/g, ' ').replace(/\b(bays?|aisle|row|multideck)\s+\d+/g, ' ');
+  let first;
+  let said;
+  for (const m of clean.matchAll(/(?<![a-z0-9.,])(\d+(?:[.,]\d+)?)\s*([a-z]+)?/g)) {
+    const n = num(m[1]);
+    const word = m[2] ?? '';
+    const fits = unit === 'kg' ? !word || KG_WORDS.test(word) : !KG_WORDS.test(word) || !unit;
+    if (!fits) {
+      said ??= `${m[1]} ${word}`.trim();
+      continue;
+    }
+    if (KG_WORDS.test(word) || COUNT_WORDS.test(word)) return { qty: n };
+    first ??= n;
+  }
+  return first !== undefined ? { qty: first } : { said };
+}
+
+/** The quantity question, naming the unit when what was said did not fit it. */
+function askQty(missing, report, ctx, said) {
+  if (!said || report.qty !== undefined) return missing;
+  const unit = ctx.products.find((p) => p.id === report.productId)?.unit;
+  if (!unit) return missing;
+  const ask = unit === 'kg' ? `how much in kg ("${said}" is not a weight)` : `how many ${amount(2, unit).slice(2)} ("${said}" is not a count)`;
+  return missing.map((m) => (m === 'how much (quantity)' ? ask : m));
+}
 
 /**
  * Best-effort report from free text (summary and description).
@@ -116,11 +159,22 @@ export function reportFromText(text, ctx) {
   if (product && report.type !== 'hazard') report.productId = product.id;
   const zoneId = ZONE_WORDS.find(([id, re]) => re.test(t) && ctx.zones.some((z) => z.id === id))?.[0];
   report.zoneId = product && report.type !== 'hazard' ? product.zoneId : (zoneId ?? product?.zoneId);
+  // Stock is filed where the product is sold; say so when another zone was
+  // named (not counting the product's own name, "salad" in a salad mix).
+  let elsewhere;
+  if (report.productId) {
+    const rest = productTerms(product).reduce((s, term) => s.split(term).join(' '), t);
+    elsewhere = ZONE_WORDS.find(([id, re]) => id !== product.zoneId && re.test(rest) && ctx.zones.some((z) => z.id === id))?.[0];
+  }
+  const zoneName = (id) => ctx.zones.find((z) => z.id === id)?.name ?? id;
+  const note = elsewhere ? `Filed under ${zoneName(product.zoneId)}, the zone for ${product.name}, not ${zoneName(elsewhere)}.` : undefined;
+  let said;
   if (report.type === 'damaged') {
     const g = /\bgrade\s*([abc])\b/.exec(t);
     report.grade = g ? g[1].toUpperCase() : GRADE_WORDS.find(([, re]) => re.test(t))?.[0];
-    const q = new RegExp(`(\\d+(?:[.,]\\d+)?)\\s*(${UNIT_WORDS})\\b`).exec(t) ?? /\b(\d+(?:[.,]\d+)?)\b/.exec(t.replace(/\b\d+\s*g\b/g, ''));
-    if (q) report.qty = num(q[1]);
+    const q = readQty(t, product?.unit);
+    report.qty = q.qty;
+    said = q.said;
   }
   if (report.type === 'gap') {
     const f = /(\d+)\s*(facings?|spots?|slots?)\b/.exec(t);
@@ -143,7 +197,7 @@ export function reportFromText(text, ctx) {
           : 'other';
   }
   const clean = prune(report);
-  return { report: clean, missing: missingFields(clean, ctx) };
+  return { report: clean, missing: askQty(missingFields(clean, ctx), clean, ctx, said), ...(note ? { note } : {}), ...(said ? { said } : {}) };
 }
 
 const prune = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== ''));
@@ -155,13 +209,15 @@ export function missingFields(report, ctx) {
     missing.push('what happened (damaged stock, empty gap, price tag or hazard)');
     return missing;
   }
-  if (!report.zoneId || !ctx.zones.some((z) => z.id === report.zoneId)) missing.push('where on the floor');
+  if (!report.zoneId || !ctx.zones.some((z) => z.id === report.zoneId)) missing.push('which zone');
   if (report.type !== 'hazard' && (!report.productId || !ctx.products.some((p) => p.id === report.productId))) missing.push('which product');
   if (report.type === 'damaged') {
     const unit = ctx.products.find((p) => p.id === report.productId)?.unit;
     if (!(typeof report.qty === 'number' && report.qty > 0)) missing.push('how much (quantity)');
-    else if (unit && (report.qty > maxReportQty(unit) || (unit !== 'kg' && !Number.isInteger(report.qty)))) {
-      missing.push(`how much (one report covers up to ${unit === 'kg' ? `${MAX_REPORT_QTY.kg} kg` : `${MAX_REPORT_QTY.other} whole items`}; split anything bigger)`);
+    else if (unit && report.qty > maxReportQty(unit)) {
+      missing.push(`how much: ${amount(report.qty, unit)} is over the ${amount(maxReportQty(unit), unit)} one report can take, so check the number`);
+    } else if (unit && unit !== 'kg' && !Number.isInteger(report.qty)) {
+      missing.push('how many (a whole number)');
     }
     if (!GRADES.includes(report.grade)) missing.push('how bad (grade A cosmetic, B soft, C mould or rot)');
   }
@@ -188,5 +244,17 @@ export function reportFromRequest({ panel, text }, ctx) {
   if (fromPanel.report.type && fromText.report.type !== fromPanel.report.type) {
     for (const k of ['grade', 'qty', 'issue', 'kind', 'facingsEmpty']) if (!(k in fromPanel.report)) delete merged[k];
   }
-  return { report: merged, missing: missingFields(merged, ctx), source: 'panel+text' };
+  // Damage picked on the panel, the amount only in the text ("8 kg"): read it in the panel product's unit.
+  let said = fromText.said;
+  if (merged.type === 'damaged' && merged.qty === undefined && (!fromText.report.type || fromText.report.type === 'damaged')) {
+    const q = readQty(String(text ?? '').toLowerCase(), ctx.products.find((p) => p.id === merged.productId)?.unit);
+    if (q.qty !== undefined) merged.qty = q.qty;
+    said ??= q.said;
+  }
+  return { report: merged, missing: askQty(missingFields(merged, ctx), merged, ctx, said), source: 'panel+text' };
+}
+
+/** A hazard needs only a zone: one of an unknown kind is just a hazard. */
+function hazardKind(report) {
+  if (report.type === 'hazard' && !HAZARD_KINDS.includes(report.kind)) report.kind = 'other';
 }

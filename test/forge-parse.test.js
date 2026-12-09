@@ -73,8 +73,8 @@ test('the longest product name wins', () => {
 
 test('vague text lists what is missing in plain words', () => {
   assert.deepEqual(reportFromText('Something is off in aisle 3', ctx).missing, ['what happened (damaged stock, empty gap, price tag or hazard)']);
-  assert.deepEqual(reportFromText('Price tag missing', ctx).missing, ['where on the floor', 'which product']);
-  assert.deepEqual(reportFromText('Spill somewhere', ctx).missing, ['where on the floor']);
+  assert.deepEqual(reportFromText('Price tag missing', ctx).missing, ['which zone', 'which product']);
+  assert.deepEqual(reportFromText('Spill somewhere', ctx).missing, ['which zone']);
 });
 
 test('panel values are coerced and fill the zone from the product', () => {
@@ -89,12 +89,14 @@ test('a quantity too big for one report is asked again, not triaged', () => {
   const each = ctx.products.find((p) => p.unit !== 'kg');
   const base = (p, qty) => ({ type: 'damaged', zoneId: p.zoneId, productId: p.id, grade: 'B', qty });
   assert.deepEqual(missingFields(base(loose, 200), ctx), []);
-  assert.match(missingFields(base(loose, 200.5), ctx)[0], /up to 200 kg/);
+  assert.equal(missingFields(base(loose, 200.5), ctx)[0], 'how much: 200.5 kg is over the 200 kg one report can take, so check the number');
+  assert.equal(missingFields(base(loose, 5000), ctx)[0], 'how much: 5000 kg is over the 200 kg one report can take, so check the number');
   assert.deepEqual(missingFields(base(each, 300), ctx), []);
-  assert.match(missingFields(base(each, 301), ctx)[0], /up to 300 whole items/);
-  assert.match(missingFields(base(each, 2.5), ctx)[0], /whole items/);
-  assert.match(missingFields(base(each, 15000000000000), ctx)[0], /split anything bigger/);
-  assert.match(reportFromText(`15000000000000 punnets strawberries mouldy`, ctx).missing.join(' '), /split anything bigger/);
+  assert.match(missingFields(base(each, 301), ctx)[0], /^how much: 301 \S+ is over the 300 \S+ one report can take, so check the number$/);
+  assert.equal(missingFields(base(ctx.products.find((p) => p.unit === 'each'), 400), ctx)[0], 'how much: 400 items is over the 300 items one report can take, so check the number');
+  assert.equal(missingFields(base(each, 2.5), ctx)[0], 'how many (a whole number)');
+  assert.match(missingFields(base(each, 15000000000000), ctx)[0], /check the number/);
+  assert.match(reportFromText(`15000000000000 punnets strawberries mouldy`, ctx).missing.join(' '), /check the number/);
 });
 
 test('the panel wins, and text only fills what the panel left out', () => {
@@ -183,4 +185,80 @@ test('with a half-filled panel the panel wins field by field, and a different ty
 test('a generic word like "apples" does not pick one product out of several', () => {
   assert.equal(findProduct('apples bruised', ctx.products), undefined);
   assert.deepEqual(reportFromText('apples bruised, 2 kg', ctx).missing, ['which product']);
+});
+
+// Fixes after the live Rovo run of 12/9 (.notes/rovo-run-1209.md).
+
+test('plain ways of saying a shelf is empty are read as a gap', () => {
+  for (const said of ['no more avocados on the shelf', 'avocados none left', 'avocados all sold out', 'we have run out of avocados', 'out of avocados', 'avocado shelf is empty', 'nothing left of the avocados']) {
+    const { report } = reportFromText(said, ctx);
+    assert.equal(report.type, 'gap', said);
+    assert.equal(report.productId, 'avocado', said);
+  }
+  // Out of date is old stock, not an empty shelf.
+  assert.equal(reportFromText('6 punnets of strawberries out of date and mouldy', ctx).report.type, 'damaged');
+});
+
+test('a zone named apart from the product\'s own is noted, and the product\'s zone is used', () => {
+  const out = reportFromText('no more avocados on the shelf in tropical', ctx);
+  assert.deepEqual(out.missing, []);
+  assert.equal(out.report.zoneId, 'z-tomato');
+  assert.equal(out.note, 'Filed under Tomatoes & Avocados, the zone for Hass Avocados, not Bananas & Tropical.');
+  // The product's own name is not another zone ("salad" in a salad mix), and the right zone says nothing.
+  assert.equal(reportFromText('Salad Mix 200 g bags squashed, 3 bags, grade b', ctx).note, undefined);
+  assert.equal(reportFromText('6 punnets of strawberries gone mouldy in the berry chiller', ctx).note, undefined);
+});
+
+test('zone words people use: salad cooler, salad veg, bagged salad, punnet fridge', () => {
+  const zoneOf = (said) => reportFromText(said, ctx).report.zoneId;
+  assert.equal(zoneOf('wet floor near the salad cooler'), 'z-herbs');
+  assert.equal(zoneOf('wet floor by the salad veg'), 'z-leafy');
+  assert.equal(zoneOf('spill in front of the bagged salads'), 'z-prepacked');
+  assert.equal(zoneOf('puddle by the punnet fridge'), 'z-berries');
+  assert.equal(zoneOf('broken crate by the spuds'), 'z-ground');
+  assert.equal(zoneOf('water in front of the yellow stickers'), 'z-markdown');
+  // A bare chiller or multideck could be any of four: ask.
+  assert.deepEqual(reportFromText('wet floor in front of the chiller', ctx).missing, ['which zone']);
+  assert.deepEqual(reportFromText('water on the floor by the multideck', ctx).missing, ['which zone']);
+});
+
+test('a hazard asks only which zone', () => {
+  const { report, missing } = reportFromText('there is a puddle in the aisle', ctx);
+  assert.equal(report.type, 'hazard');
+  assert.deepEqual(missing, ['which zone']);
+  // A panel hazard of no known kind is just a hazard.
+  assert.deepEqual(reportFromPanel({ pd: 1, type: 'hazard', zoneId: 'z-leafy' }, ctx), { report: { type: 'hazard', zoneId: 'z-leafy', kind: 'other' }, missing: [] });
+  const merged = reportFromRequest({ panel: { pd: 1, type: 'hazard' }, text: '6 punnets of strawberries mouldy in berries' }, ctx);
+  assert.equal(merged.report.kind, 'other');
+  assert.deepEqual(merged.missing, []);
+});
+
+test('a quantity in a unit the product is not sold in is asked again, not guessed', () => {
+  const hands = reportFromText('8 hands of bananas bruised', ctx);
+  assert.equal(hands.report.qty, undefined);
+  assert.deepEqual(hands.missing, ['how much in kg ("8 hands" is not a weight)']);
+  assert.equal(reportFromText('8 bananas bruised', ctx).missing[0], 'how much in kg ("8 bananas" is not a weight)');
+  // A weight, or a bare number after being asked, is taken as it is.
+  assert.equal(reportFromText('bananas bruised, 8 kg', ctx).report.qty, 8);
+  assert.equal(reportFromText('bananas bruised\n8', ctx).report.qty, 8);
+  assert.equal(reportFromText('8 hands of bananas bruised\n3.5 kilos', ctx).report.qty, 3.5);
+  // Bay and aisle numbers are places, not quantities.
+  assert.deepEqual(reportFromText('bananas bruised in bay 4', ctx).missing, ['how much (quantity)']);
+  assert.equal(reportFromText('strawberries in bay 2, 6 punnets mouldy', ctx).report.qty, 6);
+  // A number with the product's unit beats a loose one.
+  assert.equal(reportFromText('about 10 strawberries gone mouldy, 2 punnets', ctx).report.qty, 2);
+  // A weight for something counted is asked as a count.
+  assert.deepEqual(reportFromText('2 kg of strawberries mouldy', ctx).missing, ['how many punnets ("2 kg" is not a count)']);
+  assert.deepEqual(reportFromText('2 kg of avocados bruised', ctx).missing, ['how many items ("2 kg" is not a count)']);
+  // The same question when the text only fills in a half-filled panel.
+  const merged = reportFromRequest({ panel: { pd: 1, type: 'damaged', productId: 'banana', grade: 'B' }, text: '8 hands' }, ctx);
+  assert.deepEqual(merged.missing, ['how much in kg ("8 hands" is not a weight)']);
+  const weighed = reportFromRequest({ panel: { pd: 1, type: 'damaged', productId: 'banana', grade: 'B' }, text: 'about 8 kg' }, ctx);
+  assert.deepEqual(weighed.missing, []);
+  assert.equal(weighed.report.qty, 8);
+  // Text of another type still adds nothing to the panel's damage, not even a weight.
+  assert.equal(reportFromRequest({ panel: { pd: 1, type: 'damaged', productId: 'banana', grade: 'B' }, text: 'banana gap, 3 facings' }, ctx).report.qty, undefined);
+  const priced = reportFromRequest({ panel: { pd: 1, type: 'damaged', productId: 'banana', grade: 'B' }, text: 'the tag shows the wrong price for 2 kg' }, ctx);
+  assert.equal(priced.report.qty, undefined);
+  assert.deepEqual(priced.missing, ['how much (quantity)']);
 });

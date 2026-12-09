@@ -29,10 +29,10 @@ test('the shrink period takes the words people use', T, async () => {
 test('a decision in everyday words is recorded for the right item, by the linked person', T, async () => {
   fakes.reset();
   await storage.setConfig({ staffAccounts: { S05: 'acc-5' } });
-  const banana = latest(await storage.loadState(), (r) => r.productId === 'banana');
-  const out = await actions.recordDecisionAction({ ref: ` ${banana.id.toLowerCase()} `, decision: ' 50% OFF ' }, { principal: { accountId: 'acc-5' } });
+  const tomato = latest(await storage.loadState(), (r) => r.productId === 'truss-tomato');
+  const out = await actions.recordDecisionAction({ ref: ` ${tomato.id.toLowerCase()} `, decision: ' 50% OFF ' }, { principal: { accountId: 'acc-5' } });
   assert.equal(out.recorded, true, out.error);
-  assert.equal(out.item, banana.id);
+  assert.equal(out.item, tomato.id);
   assert.equal(out.decision, '50% off');
   assert.equal(out.by, 'Aisha Rahman');
   assert.ok(out.recovered.cents > 0);
@@ -49,7 +49,7 @@ test('out of stock parks a gap and says until when; a hazard closes with no mone
   assert.equal(safe.recorded, true, safe.error);
   assert.equal(safe.status, 'done');
   assert.equal('recovered' in safe, false);
-  const dumped = await actions.recordDecisionAction({ ref: latest(state, (r) => r.productId === 'strawberry').id, decision: 'binned' });
+  const dumped = await actions.recordDecisionAction({ ref: latest(state, (r) => r.productId === 'blueberry').id, decision: 'binned' });
   assert.equal(dumped.decision, 'Dump', dumped.error);
 });
 
@@ -149,7 +149,7 @@ test('a vague report raises nothing and says what is still needed', T, async () 
   const out = await actions.reportIssueAction({ what: 'something is off with the strawberries' });
   assert.equal(out.raised, false);
   assert.ok(out.stillNeeded.length > 0);
-  assert.match(out.understoodSoFar, /Strawberries/);
+  assert.match(out.understood, /Strawberries/);
   assert.equal(fakes.jira.issues.size, 0);
   assert.match((await actions.reportIssueAction({})).error, /What happened/);
 });
@@ -158,4 +158,96 @@ test('with no project connected, raising a report says how to connect one', T, a
   fakes.reset();
   const out = await actions.reportIssueAction({ what: 'water on the floor by the bananas, slippery' });
   assert.match(out.error, /connect one first/);
+});
+
+// Fixes after the live Rovo run of 12/9 (.notes/rovo-run-1209.md).
+
+test('checking a report raises nothing, says what is understood and lists the zones when the zone is missing', T, async () => {
+  fakes.reset();
+  await storage.setConfig({ projectId: '10000', serviceDeskId: '7' });
+  const state = await storage.loadState();
+  const hazard = await actions.checkReportAction({ what: 'there is a puddle in the aisle' });
+  assert.deepEqual(hazard, { complete: false, understood: 'hazard', stillNeeded: ['which zone'], zones: state.zones.map((z) => z.name) });
+  const done = await actions.checkReportAction({ what: 'wet floor near the salad cooler' });
+  assert.equal(done.complete, true);
+  assert.deepEqual(done.stillNeeded, []);
+  assert.equal(done.zones, undefined);
+  assert.match(done.understood, /Herbs & Salad Leaves/);
+  const moved = await actions.checkReportAction({ what: 'no more avocados on the shelf in tropical' });
+  assert.equal(moved.complete, true);
+  assert.equal(moved.note, 'Filed under Tomatoes & Avocados, the zone for Hass Avocados, not Bananas & Tropical.');
+  assert.match((await actions.checkReportAction({})).error, /What happened/);
+  // Nothing went to Jira.
+  assert.equal(fakes.jira.requests.length, 0);
+  assert.equal(fakes.jira.issues.size, 0);
+});
+
+test('raising a report with no zone lists the zones; one filed under the product\'s zone says so', T, async () => {
+  fakes.reset();
+  await storage.setConfig({ projectId: '10000', serviceDeskId: '7' });
+  const ask = await actions.reportIssueAction({ what: 'wet floor in front of the chiller' });
+  assert.equal(ask.raised, false);
+  assert.deepEqual(ask.stillNeeded, ['which zone']);
+  assert.equal(ask.zones.length, (await storage.loadState()).zones.length);
+  const out = await actions.reportIssueAction({ what: 'no more avocados on the shelf in tropical' });
+  assert.equal(out.raised, true, out.error);
+  assert.equal(out.note, 'Filed under Tomatoes & Avocados, the zone for Hass Avocados, not Bananas & Tropical.');
+  assert.match(out.report, /Hass Avocados gap/);
+  assert.equal(out.possibleDuplicateOf, null);
+});
+
+test('the reply says when the roster names someone Jira cannot show as the assignee', T, async () => {
+  fakes.reset();
+  await storage.setConfig({ projectId: '10000', serviceDeskId: '7' });
+  const unlinked = await actions.reportIssueAction({ what: '6 punnets of strawberries gone mouldy in the berry chiller' });
+  assert.match(unlinked.assignee, /^\S+ \S+/);
+  assert.equal(unlinked.jiraAssignee, `none (no Jira account is linked for ${unlinked.assignee} yet)`);
+  const everyone = Object.fromEntries(['S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'S07', 'S08', 'S09'].map((id) => [id, `acc-${id}`]));
+  fakes.reset();
+  await storage.setConfig({ projectId: '10000', serviceDeskId: '7', staffAccounts: everyone });
+  const linked = await actions.reportIssueAction({ what: '6 punnets of strawberries gone mouldy in the berry chiller' });
+  assert.equal(linked.assignee, unlinked.assignee);
+  assert.equal('jiraAssignee' in linked, false);
+  assert.match(fakes.jira.issues.get(linked.ticket).assignee, /^acc-S0\d$/);
+  fakes.reset();
+  await storage.setConfig({ projectId: '10000', serviceDeskId: '7', staffAccounts: everyone });
+  fakes.jira.override = ({ url }) => (url.pathname.endsWith('/assignee') ? { status: 400, body: 'no' } : undefined);
+  const refused = await actions.reportIssueAction({ what: '6 punnets of strawberries gone mouldy in the berry chiller' });
+  assert.equal(refused.jiraAssignee, 'none (Jira did not take the assignment)');
+});
+
+test('stock is not booked on a suspected repeat unless the person says it is separate', T, async () => {
+  fakes.reset();
+  const state = await storage.loadState();
+  const blue = latest(state, (r) => r.productId === 'blueberry');
+  await storage.saveReport({ ...blue, id: 'R-9001', createdAt: new Date().toISOString(), duplicateOf: blue.id });
+  const asked = await actions.recordDecisionAction({ ref: 'R-9001', decision: 'dump' });
+  assert.deepEqual(asked, {
+    recorded: false,
+    item: 'R-9001',
+    possibleDuplicateOf: blue.id,
+    ask: `R-9001 looks like the same stock as ${blue.id}, which is still open. Close it as a duplicate, or confirm it is separate stock.`,
+  });
+  assert.equal((await storage.getReport('R-9001')).status, 'open');
+  // Closing it as a duplicate, or with no decision, books nothing and needs no question.
+  const closed = await actions.recordDecisionAction({ ref: 'R-9001', decision: 'duplicate' });
+  assert.equal(closed.recorded, true, closed.error);
+  assert.equal(closed.decision, 'Close as duplicate');
+  await storage.saveReport({ ...blue, id: 'R-9005', createdAt: new Date().toISOString(), duplicateOf: blue.id });
+  const plain = await actions.recordDecisionAction({ ref: 'R-9005' });
+  assert.equal(plain.decision, 'Close as duplicate', plain.error);
+  // Separate stock, said so: booked.
+  await storage.saveReport({ ...blue, id: 'R-9002', createdAt: new Date().toISOString(), duplicateOf: blue.id });
+  const separate = await actions.recordDecisionAction({ ref: 'R-9002', decision: 'dump', separate: true });
+  assert.equal(separate.recorded, true, separate.error);
+  assert.equal(separate.decision, 'Dump');
+  assert.ok(separate.shrink.cents > 0);
+  // Once the original is done, the repeat is booked like any report.
+  await storage.saveReport({ ...blue, id: 'R-9003', createdAt: new Date().toISOString(), duplicateOf: blue.id });
+  assert.equal((await actions.recordDecisionAction({ ref: blue.id, decision: 'dump' })).recorded, true);
+  assert.equal((await actions.recordDecisionAction({ ref: 'R-9003', decision: 'dump' })).recorded, true);
+  // A hazard repeat is closed as done without a question: nothing is booked.
+  const hazard = latest(state, (r) => r.type === 'hazard');
+  await storage.saveReport({ ...hazard, id: 'R-9004', createdAt: new Date().toISOString(), duplicateOf: hazard.id });
+  assert.equal((await actions.recordDecisionAction({ ref: 'R-9004', decision: 'mopped' })).recorded, true);
 });
