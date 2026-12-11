@@ -510,8 +510,11 @@ function change(c, goodWhenDown = true) {
 function renderShrink() {
   const s = D.shrink;
   const max = Math.max(1, ...s.byZone.map((z) => z.shrink.cents + z.lostSales.cents));
+  // The app sends last week while nothing is booked yet this week.
+  const last = s.period === 'last week';
+  const day = (t) => t.replace(/ \d\d:\d\d$/, '');
   $('#shrink').innerHTML = `
-    <header class="card-h"><h2>${icon('i-slow')}Shrink this week</h2><span class="card-meta">Since ${esc(s.from.replace(/ 00:00$/, ''))}</span></header>
+    <header class="card-h"><h2>${icon('i-slow')}Shrink ${last ? 'last week' : 'this week'}</h2><span class="card-meta">${last ? `${esc(day(s.from))} – ${esc(day(s.to))}` : `Since ${esc(day(s.from))}`}</span></header>
     <div class="sh-kpis">
       <div><span>Shrink at cost</span><b>${s.shrinkAtCost.now.text}</b>${change(s.shrinkAtCost)}</div>
       <div><span>Lost sales</span><b>${s.lostSales.now.text}</b>${change(s.lostSales)}</div>

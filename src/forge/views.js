@@ -410,7 +410,11 @@ export function floorView(state, { now, config = {} }) {
   });
   const products = Object.fromEntries(state.products.map((p) => [p.id, { name: p.name, ...productLook(p.id) }]));
   const staff = Object.fromEntries(state.staff.map((s) => [s.id, { name: s.name, role: s.role }]));
-  const shrink = shrinkView(state, { now, period: 'week' });
+  // Early on a Monday nothing is booked yet this week (Sunday for a judge in
+  // the US or Europe): show last week rather than a card of zeros.
+  const week = shrinkView(state, { now, period: 'week' });
+  const nothingYet = week.shrinkAtCost.now.cents === 0 && week.lostSales.now.cents === 0 && week.recovered.cents === 0;
+  const shrink = nothingYet ? shrinkView(state, { now, period: 'last_week' }) : week;
   const handover = handoverView(state, { now });
   const openItems = items.filter((i) => i.status === 'open');
   return {

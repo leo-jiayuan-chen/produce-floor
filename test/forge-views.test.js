@@ -301,3 +301,14 @@ test('the floor page is told which project it is connected to', () => {
   assert.equal(floorView(s, { now: NOW, config: { projectKey: 'PF', projectId: '10000', serviceDeskId: '3' } }).project.portalId, '3');
   assert.equal(floorView(s, { now: NOW }).project, null);
 });
+
+test('early on a Monday, before anything is booked this week, the floor shows last week instead of zeros', () => {
+  const monday = '2026-11-29T16:00:00.000Z'; // Mon 30 Nov 03:00 Sydney
+  const early = floorView(state(monday), { now: monday });
+  assert.equal(early.shrink.period, 'last week');
+  assert.match(early.shrink.from, /^Mon 23 Nov/);
+  assert.ok(early.shrink.shrinkAtCost.now.cents > 0);
+  assert.equal(early.shrink.comparedWith, 'the week before');
+  // Once something is booked, it is this week again.
+  assert.equal(floorView(state(), { now: NOW }).shrink.period, 'this week so far');
+});
