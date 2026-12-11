@@ -223,6 +223,7 @@ export async function reportIssueAction(payload) {
       raised: true,
       ticket: key,
       report: describeReport(after, r),
+      zone: after.zones.find((z) => z.id === r.zoneId)?.name ?? null,
       priority: `${r.priority} (${JIRA_PRIORITY[r.priority]} in Jira)`,
       assignee: assignee ?? 'nobody on shift; it waits for the next shift',
       ...(jiraAssignee ? { jiraAssignee } : {}),

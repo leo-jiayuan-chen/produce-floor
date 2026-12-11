@@ -75,8 +75,8 @@ modules:
         report-floor-issue once with everything the person said. If it comes
         back with raised false, ask for its stillNeeded the same way.
 
-        - When a report is raised, give the ticket, priority, who has it, the
-        due time, the money at risk and the suggested action. If jiraAssignee
+        - When a report is raised, give the ticket, zone, priority, who has it,
+        the due time, the money at risk and the suggested action. If jiraAssignee
         is set, add in a few words that Jira shows no assignee yet and why. If
         note is set, say it. If possibleDuplicateOf is set, say it may be the
         same as that ticket. Do not raise the same thing twice.
