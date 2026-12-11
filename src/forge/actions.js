@@ -9,7 +9,7 @@ import { reportFromText } from './parse.js';
 import { floorRequestType } from './requesttype.js';
 import { loadState, setConfig } from './storage.js';
 import { triageNow } from './trigger.js';
-import { describeReport, handoverView, heldBack, markdownView, money, refOf, shrinkView, zoneView } from './views.js';
+import { describeReport, handoverView, heldBack, markdownView, money, refOf, shrinkView, weekShrinkView, zoneView } from './views.js';
 
 const input = (payload, name) => {
   const v = payload?.[name] ?? payload?.inputs?.[name];
@@ -44,7 +44,9 @@ export async function shrinkAction(payload) {
     const PERIODS = { today: 'day', day: 'day', this_week: 'week', week: 'week', last_week: 'last_week', previous_week: 'last_week' };
     const period = PERIODS[raw];
     if (!period) return { error: `Period must be today, this_week or last_week (got "${raw}")` };
-    return shrinkView(await loadState({ now }), { now, period });
+    const state = await loadState({ now });
+    // As on the floor page: early on a Monday, last week with a note.
+    return period === 'week' ? weekShrinkView(state, { now }) : shrinkView(state, { now, period });
   });
 }
 

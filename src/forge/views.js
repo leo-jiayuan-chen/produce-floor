@@ -259,6 +259,18 @@ export function shrinkView(state, { now, period = 'week' }) {
   };
 }
 
+/**
+ * This week so far, or last week while nothing is booked yet this week. Early
+ * on a Monday (Sunday for someone in the US or Europe) the week is all zeros;
+ * the floor card and the agent both show last week then, and say so.
+ */
+export function weekShrinkView(state, { now }) {
+  const week = shrinkView(state, { now, period: 'week' });
+  const nothingYet = week.shrinkAtCost.now.cents === 0 && week.lostSales.now.cents === 0 && week.recovered.cents === 0;
+  if (!nothingYet) return week;
+  return { ...shrinkView(state, { now, period: 'last_week' }), note: "Nothing is booked yet this week, so these are last week's figures." };
+}
+
 /** Shift handover: what is open, what is waiting, what got done, shrink this shift. */
 export function handoverView(state, { now }) {
   const h = shiftHandover({ ...state, now });
@@ -410,11 +422,7 @@ export function floorView(state, { now, config = {} }) {
   });
   const products = Object.fromEntries(state.products.map((p) => [p.id, { name: p.name, ...productLook(p.id) }]));
   const staff = Object.fromEntries(state.staff.map((s) => [s.id, { name: s.name, role: s.role }]));
-  // Early on a Monday nothing is booked yet this week (Sunday for a judge in
-  // the US or Europe): show last week rather than a card of zeros.
-  const week = shrinkView(state, { now, period: 'week' });
-  const nothingYet = week.shrinkAtCost.now.cents === 0 && week.lostSales.now.cents === 0 && week.recovered.cents === 0;
-  const shrink = nothingYet ? shrinkView(state, { now, period: 'last_week' }) : week;
+  const shrink = weekShrinkView(state, { now });
   const handover = handoverView(state, { now });
   const openItems = items.filter((i) => i.status === 'open');
   return {

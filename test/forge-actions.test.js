@@ -259,3 +259,18 @@ test('stock is not booked on a suspected repeat unless the person says it is sep
   await storage.saveReport({ ...hazard, id: 'R-9004', createdAt: new Date().toISOString(), duplicateOf: hazard.id });
   assert.equal((await actions.recordDecisionAction({ ref: 'R-9004', decision: 'mopped' })).recorded, true);
 });
+
+test('asked about this week early on a Monday, the agent gets last week and is told so, as the floor shows', T, async () => {
+  fakes.reset();
+  await actions.shrinkAction({}); // the demo store, loaded on Wednesday
+  mock.timers.setTime(Date.parse('2026-12-06T16:00:00.000Z')); // Mon 7 Dec 03:00 Sydney
+  try {
+    const out = await actions.shrinkAction({ period: 'this_week' });
+    assert.equal(out.period, 'last week');
+    assert.match(out.note, /Nothing is booked yet this week/);
+    assert.ok(out.shrinkAtCost.now.cents > 0);
+    assert.equal((await actions.shrinkAction({ period: 'today' })).note, undefined, 'only the week falls back');
+  } finally {
+    mock.timers.setTime(Date.parse(NOW));
+  }
+});
