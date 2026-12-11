@@ -25,8 +25,9 @@ body{margin:0;background:var(--surface);color:var(--text);font:16px/24px var(--f
 .opt em{font-style:normal;font-size:13px;font-weight:600;color:var(--text-subtle)}
 .opt.on{border-color:var(--brand);background:var(--brand-bg);color:var(--brand-text)}
 .opt.on em{color:var(--brand-text)}
-select,input{width:100%;min-height:48px;padding:0 12px;border:2px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);font:16px/24px var(--font);min-width:0}
+select,input{width:100%;min-height:48px;padding:0 12px;border:2px solid var(--border-bold);border-radius:8px;background:var(--surface);color:var(--text);font:16px/24px var(--font);min-width:0}
 select:focus,input:focus{outline:none;border-color:var(--brand)}
+select:focus-visible,input:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 select:disabled{background:var(--sunken);color:var(--text-subtle)}
 .step{display:flex;align-items:center;gap:8px}
 .step input{flex:1;text-align:center;font-weight:600;font-variant-numeric:tabular-nums;-moz-appearance:textfield;appearance:textfield}

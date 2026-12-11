@@ -32,6 +32,8 @@ button{font:inherit;color:inherit}
 .meta span{display:inline-flex;align-items:center;gap:6px}
 .kpis{display:flex;gap:12px;flex-wrap:wrap}
 .kpi{min-width:132px;padding:10px 14px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
+/* Once the totals drop below the title, they fill that row. */
+@media (min-width:641px) and (max-width:1140px){.kpis{flex:1 1 100%}.kpi{flex:1 1 auto}}
 .kpi-l{display:block;font-size:12px;line-height:16px;font-weight:600;color:var(--text-subtle)}
 .kpi-v{display:flex;align-items:center;gap:8px;font-size:24px;line-height:32px;font-weight:700;font-variant-numeric:tabular-nums}
 .kpi-s{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12px;line-height:18px;color:var(--text-subtle)}
@@ -136,6 +138,7 @@ button{font:inherit;color:inherit}
 .md-prod span{display:block;font-size:13px;line-height:18px;color:var(--text-subtle)}
 .md-qty{font-variant-numeric:tabular-nums}
 .md-amt{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.md-head>:last-child{text-align:right}
 .stk{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px 0 8px;border-radius:4px;font-size:13px;font-weight:700;white-space:nowrap}
 .stk .ic{width:14px;height:14px}
 .stk-m30{background:#FFE380;color:#533F04;box-shadow:inset 0 0 0 1px #E2B203}
@@ -320,7 +323,7 @@ button.stk:hover{filter:brightness(.97)}
 .pn-actions{flex-wrap:wrap}
 
 /* shrink and handover */
-.cards2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px;align-items:start}
+.cards2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px;align-items:stretch}
 .card{border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:0 0 12px;overflow:hidden}
 .card-h{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;padding:12px 16px}
 .card-h h2{display:flex;align-items:center;gap:8px;font-size:16px;line-height:24px;font-weight:600}

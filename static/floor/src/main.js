@@ -165,7 +165,7 @@ function dueChip(d) {
   if (d.s === 'over') return `<span class="due due-over">${icon('i-clock')}Overdue ${esc(d.lateText ?? `${d.late} min`)}</span>`;
   if (d.s === 'paused' && d.due) return `<span class="due due-soon">${icon('i-clock')}Delivery was due ${d.at} · restocked?</span>`;
   if (d.s === 'paused') return `<span class="due due-paused">${d.at ? `Next delivery ${d.at}` : 'Waiting for delivery'}</span>`;
-  if (d.s === 'soon') return `<span class="due due-soon">${icon('i-clock')}Due ${d.at} · ${d.left} min</span>`;
+  if (d.s === 'soon') return `<span class="due due-soon">${icon('i-clock')}Due ${d.at} · ${d.left} min left</span>`;
   return `<span class="due">Due ${d.at}</span>`;
 }
 function reasonNote(r) {
@@ -294,7 +294,7 @@ function renderAlerts() {
   $('#alerts').innerHTML = D.items.filter((i) => i.n === 1 && i.status === 'open' && !i.heldBack).map((i) => `
     <div class="alert" role="alert">
       ${icon('i-p1', 'big')}
-      <div class="alert-t"><b>P1 ${TYPE[i.type].label} · ${esc(itemTitle(i))}</b><span>${esc(ZONE(i.zone).name)}${i.note ? ` · ${esc(i.note)}` : ''}</span></div>
+      <div class="alert-t"><b>P1 ${TYPE[i.type].label.toLowerCase()} · ${esc(itemTitle(i))}</b><span>${esc(ZONE(i.zone).name)}${i.note ? ` · ${esc(i.note)}` : ''}</span></div>
       ${D.staff[i.who] ? `<span class="alert-who">${avatar(i.who)}${esc(D.staff[i.who].name)}</span>` : ''}
       ${dueChip(i.due)}
       <button type="button" data-zone="${esc(i.zone)}" data-reveal="1">Show zone</button>
@@ -513,6 +513,8 @@ function renderShrink() {
   // The app sends last week while nothing is booked yet this week.
   const last = s.period === 'last week';
   const day = (t) => t.replace(/ \d\d:\d\d$/, '');
+  // The map's short names: the full ones start alike ("Multideck: ...") and get cut off.
+  const shortZone = (name) => D.zones.find((z) => z.name === name)?.pin ?? name;
   $('#shrink').innerHTML = `
     <header class="card-h"><h2>${icon('i-slow')}Shrink ${last ? 'last week' : 'this week'}</h2><span class="card-meta">${last ? `${esc(day(s.from))} – ${esc(day(s.to))}` : `Since ${esc(day(s.from))}`}</span></header>
     <div class="sh-kpis">
@@ -523,7 +525,7 @@ function renderShrink() {
     <div class="sh-vs">Against ${esc(s.comparedWith)}: shrink ${s.shrinkAtCost.before.text}, lost sales ${s.lostSales.before.text}</div>
     <h3 class="card-s">Where it went</h3>
     <ul class="bars">${s.byZone.map((z) => `<li>
-      <span class="bar-l">${esc(z.zone)}</span>
+      <span class="bar-l" title="${esc(z.zone)}">${esc(shortZone(z.zone))}</span>
       <span class="bar"><i class="bar-s" style="width:${(100 * z.shrink.cents) / max}%"></i><i class="bar-ls" style="width:${(100 * z.lostSales.cents) / max}%"></i></span>
       <span class="bar-v">${z.shrink.text}<em>${z.lostSales.cents ? ` + ${z.lostSales.text}` : ''}</em></span></li>`).join('')}</ul>
     <div class="bars-key"><span><i class="bar-s"></i>Shrink at cost</span><span><i class="bar-ls"></i>Lost sales</span></div>
