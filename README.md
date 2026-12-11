@@ -56,7 +56,8 @@ first visit builds the demo store, which takes a few seconds. The page shows
 the store's totals at the top (**At risk today**, **Open items**,
 **Overdue**), the set-up box, the floor map with a zone panel on the right,
 and below them **Markdown today**, **Shrink this week** and **Shift
-handover**.
+handover**. Early on a Monday (store time), until something is written off,
+the middle card is **Shrink last week**.
 
 On a brand new site Jira may first show its own wizard for a first project
 or space. Skip it or pick any template. The app does not use that project.
@@ -109,7 +110,8 @@ changes in Jira, about 2 minutes:
 To check it worked, open the customer portal link: **Report a floor problem**
 is in the list of request types. Then go back to the floor page tab. Within
 a minute the yellow note goes away and the box says the request type "is on
-the customer portal". **Dismiss** closes the box at any time.
+the customer portal". **Dismiss** closes the box and its customer portal
+link, so keep it until you have raised your first report.
 
 ### Optional: put yourself on the roster
 
@@ -156,7 +158,8 @@ About 5 minutes.
    roster at that time.
 4. Reload the floor page. You should see **Open items** up by one, **At risk
    today** up by $14.88, and the request in the **Chilled Berries & Cherries**
-   zone.
+   zone. If strawberries are already on **Markdown today**, At risk today goes
+   up by less: the damaged punnets come off that batch.
 
 ### 2. Work the floor
 
@@ -179,8 +182,8 @@ About 2 minutes.
    down only for the part that will not sell, so its row shows part of the
    batch, such as "1 of 52 bunches", with the reason **Slow seller**.
 4. Further down, **Shrink this week** shows what was written off by zone and
-   product, and **Shift handover** shows who is on, what to do first and
-   what was done this shift.
+   product, and **Shift handover** shows who is on, what to do first, how many
+   items were done this shift and the shrink booked this shift.
 
 The next steps on the zone panel depend on the report: **Dump**, **30%
 off**, **50% off**, **Value bag**, **Juicing bag**, **Restock**, **Out until
@@ -209,8 +212,8 @@ Questions (no card):
 
 | Type this | You should see |
 |---|---|
-| What should I mark down this morning? | The lines from **Markdown today**: product, quantity, action, why and cost, then the totals recovered and shrink. The totals match the floor page. |
-| How much did we lose this week, and where? | Shrink at cost and lost sales as two separate figures, each compared with the same days of last week, then the top zones, reasons and products. |
+| What should I mark down this morning? | The lines from **Markdown today**: product, quantity, action, why and cost, then the totals at cost, recovered and shrink. The number of lines, the money at risk and the amount recovered match **Markdown today**. |
+| How much did we lose this week, and where? | Shrink at cost and lost sales as two separate figures, each compared with the same days of last week, then the top zones, reasons and products. Early on a Monday (store time), before anything is booked, it gives last week and says so. |
 | Write the handover for the late shift. | A handover from the current data: who is on, do first, open by zone, done this shift and shrink this shift, marked as of now. |
 | What's going on in berries? | The zone's open items with due times and next steps, and its money at risk. |
 | Write me a poem. | A one-line answer that it only helps with the produce floor. |
@@ -219,8 +222,8 @@ Changes (review card first, press **Confirm selected**):
 
 | Type this | You should see |
 |---|---|
-| 6 punnets of strawberries gone mouldy in the berry chiller | A new request in your project, with its key, P2 (High), who has it, the due time, $14.88 at risk and Dump. If your portal report from Try it 1 is still open, the answer says this may be the same as that one. |
-| Wet floor near the salad cooler | A P1 (Highest) request in Herbs & Salad Leaves with Mop + sign. A hazard needs only its zone, so there is no follow-up question. "Water on the floor by the bananas" works the same way. Without a zone ("there is water on the floor") the agent lists the zones and asks which one, with no card. |
+| 6 punnets of strawberries gone mouldy in the berry chiller | A new request in your project, with its key, P2 (High), who has it, the due time, $14.88 at risk and Dump. If your portal report from Try it 1 is still open and under two hours old, the answer says this may be the same as that one and suggests Close as duplicate instead. |
+| Wet floor near the salad cooler | A P1 (Highest) request in **Multideck: Herbs & Salad Leaves** with Mop + sign. A hazard needs only its zone, so there is no follow-up question. "Water on the floor by the bananas" works the same way. Without a zone ("there is water on the floor") the agent lists the zones and asks which one, with no card. |
 | No more avocados on the shelf in tropical | An empty-shelf request filed under Tomatoes & Avocados, with a note that avocados are sold there and not in Bananas & Tropical. |
 | Dump the blueberries in berries | The demo store's open blueberry report in berries is recorded as dumped. |
 
@@ -284,8 +287,8 @@ The app asks for these scopes in `manifest.yml`:
 - `write:jira-work`: sets the priority, assignee and labels, adds the triage
   and decision notes and the reply to the reporter, links duplicate requests,
   stores the triage on the request and closes it when the work is done.
-- `read:jira-user`: reads who is signed in and who can be assigned in the
-  project, so work goes to the right person.
+- `read:jira-user`: reads who is signed in, to make them the lead of the
+  project set-up creates.
 - `manage:jira-configuration`: creates the service project in set-up.
 - `read:servicedesk-request`: finds the connected project's service desk, so
   the report panel shows only on its portal.
@@ -309,6 +312,7 @@ is in [PRIVACY.md](PRIVACY.md).
 - Store times follow the demo store's time zone (Australia/Sydney). The demo
   roster has a night fill from 22:00 to 04:00 Sunday to Friday. When nobody
   is on, the response clock waits for the next shift, and the note says so.
+  A hazard keeps its clock from when it was reported.
 - Until a project is connected, the report panel appears on every portal's
   request forms. Once one is connected, it appears only on that project's
   portal.
