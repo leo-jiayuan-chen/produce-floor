@@ -326,6 +326,17 @@ permissions:
     styles:
       - unsafe-inline
 app:
+  # Needed with rovo:skill and rovo:mcp from 5 Jan 2027. The tag is put in
+  # front of the skill's name (pfloor-produce-floor-rules).
+  rovo:
+    tag: pfloor
+    description: Triage produce floor reports and run markdowns, shrink and shift handover for a supermarket
+    keywords:
+      - produce
+      - markdown
+      - shrink
+      - handover
+      - triage
   runtime:
     name: nodejs24.x
     memoryMB: 256
