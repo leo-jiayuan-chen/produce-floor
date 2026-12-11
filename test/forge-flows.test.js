@@ -154,6 +154,21 @@ test('a created event that comes again after the app asked for details neither a
   }
 });
 
+test('two reports of the same thing a second apart are one repeat, also when the later one is triaged first', T, async () => {
+  for (const panel of [GAP, MOULDY]) {
+    await setUp();
+    const raise = (key, at) => { fakes.jira.addIssue(key, { properties: { [PANEL]: { pd: 1, ...panel } } }).fields.created = at; };
+    raise('PF-42', '2026-12-02T03:10:00.000Z');
+    raise('PF-43', '2026-12-02T03:10:01.000Z');
+    // PF-42 waited for its panel, so PF-43 was triaged first.
+    await created('PF-43');
+    await created('PF-42');
+    const [a, b] = [await storage.getReport('PF-42'), await storage.getReport('PF-43')];
+    assert.equal([a.duplicateOf, b.duplicateOf].filter(Boolean).length, 1, panel.type);
+    assert.equal(a.duplicateOf, 'PF-43', 'the one already in is the original');
+  }
+});
+
 test('after the floor moves to another project, its old requests still follow Jira, and new ones are not repeats of them', T, async () => {
   await setUp();
   await raised('PF-41', MOULDY);

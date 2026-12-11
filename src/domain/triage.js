@@ -166,14 +166,18 @@ export function isOverdue(report, now) {
  * @param {Report[]} openReports
  * @param {Date|string|number} now
  * @param {Settings} settings
+ * @param {Date|string|number} [knownAt] when the reports are being read, if
+ *   later than `now`: a request raised a second after this one but triaged
+ *   first is already there to be its original.
  */
-export function findDuplicates(report, openReports, now, settings) {
+export function findDuplicates(report, openReports, now, settings, knownAt = now) {
   const at = toDate(now).getTime();
+  const known = Math.max(at, toDate(knownAt).getTime());
   const windowMinutes = settings.duplicateWindowMinutes[report.type];
   const sameProduct = (r) => report.type === 'hazard' || !report.productId || r.productId === report.productId;
-  // Reports created after `now` did not exist yet (replaying an earlier moment).
+  // Reports created after that did not exist yet (replaying an earlier moment).
   const candidates = openReports.filter(
-    (r) => r.id !== report.id && isUnresolved(r) && r.zoneId === report.zoneId && toDate(r.createdAt).getTime() <= at,
+    (r) => r.id !== report.id && isUnresolved(r) && r.zoneId === report.zoneId && toDate(r.createdAt).getTime() <= known,
   );
   const chronological = (a, b) => toDate(a.createdAt).getTime() - toDate(b.createdAt).getTime() || byString(a.id, b.id);
   const duplicates = candidates
@@ -424,7 +428,7 @@ export function triage(report, ctx) {
     recommendation = { action: 'reprint_label' };
   }
 
-  const dup = findDuplicates(report, openReports, now, settings);
+  const dup = findDuplicates(report, openReports, now, settings, ctx.knownAt ?? now);
   if (dup.duplicateOf) {
     reasons.push(
       dup.duplicateWaiting

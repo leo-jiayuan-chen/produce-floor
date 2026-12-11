@@ -129,6 +129,8 @@ async function triageIssue(key, config, { panel, replies = [], asked = null }) {
       createdAt: issue.fields.created ?? new Date(),
       // Completed by a reply: the clock and the assignee go by now, not by when the request was raised.
       triageAt: replies.length ? new Date() : undefined,
+      // Events can come out of order: a request raised a second later may be in already.
+      knownAt: new Date(),
       fields: parsed.report,
       extra: {
         issueKey: key,
