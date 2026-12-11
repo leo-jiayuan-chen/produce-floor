@@ -192,6 +192,15 @@ test('the README path for a judge, from the floor page to starting over', T, asy
   assert.equal(linked.me.staffId, staffId);
 });
 
+test('the README explains every scope the manifest asks the judge to accept', () => {
+  const manifest = readFileSync(new URL('../manifest.yml', import.meta.url), 'utf8');
+  const block = manifest.split(/^permissions:/m)[1].split(/^\S/m)[0];
+  const scopes = [...block.split(/^\s+content:/m)[0].matchAll(/^\s+- ([a-z:-]+)\s*$/gm)].map((m) => m[1]);
+  assert.ok(scopes.length >= 10, `found ${scopes.length} scopes`);
+  const listed = [...README.matchAll(/- `([a-z:-]+)`: /g)].map((m) => m[1]);
+  assert.deepEqual([...listed].sort(), [...scopes].sort());
+});
+
 // Judges open the page at any hour of their own day. Each of these is a time
 // in Sydney a judge in the US or Europe may well land on.
 const TIMES = {
