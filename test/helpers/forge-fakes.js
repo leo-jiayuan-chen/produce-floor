@@ -62,6 +62,12 @@ function createJira() {
     /** When true, asUser() throws, as it does with no user in the call. */
     noUser: false,
     noBrowse: new Set(),
+    /** Project ids the user is not an admin of (ADMINISTER_PROJECTS); ADMINISTER in userPermissions is Jira admin. */
+    notAdminOf: new Set(),
+    /** Project ids Jira no longer has: permission checks on them answer 404. */
+    goneProjects: new Set(),
+    /** Issue keys hidden from the user (a security level): permission checks on them answer 404. */
+    hiddenIssues: new Set(),
     /** Priority must be set with overrideScreenSecurity. */
     priorityOffScreen: false,
     /** The issue type has no Labels field: adding labels is refused with a 400. */
@@ -205,12 +211,17 @@ function createJira() {
     }
     if (p === '/rest/api/3/mypermissions') {
       const known = (v) => v && v !== 'undefined' && v !== 'null';
-      if (!known(q.get('issueKey')) && !known(q.get('projectKey')) && !/^\d+$/.test(q.get('projectId') ?? '')) return err(400, 'issueKey, projectKey or a numeric projectId needed');
+      // With no project or issue at all, Jira answers site-wide.
+      const siteWide = !q.has('issueKey') && !q.has('projectKey') && !q.has('projectId');
+      if (!siteWide && !known(q.get('issueKey')) && !known(q.get('projectKey')) && !/^\d+$/.test(q.get('projectId') ?? '')) return err(400, 'issueKey, projectKey or a numeric projectId needed');
       if (as === 'user' && jira.permissionStatus) return err(jira.permissionStatus);
+      if (as === 'user' && jira.goneProjects.has(q.get('projectId'))) return err(404, 'No project could be found');
+      if (as === 'user' && jira.hiddenIssues.has(q.get('issueKey'))) return err(404, 'Issue does not exist or you do not have permission to see it.');
       const wanted = (q.get('permissions') ?? '').split(',');
       // Browsing can be refused for single projects (by key, or the key in an issue key).
       const project = q.get('projectKey') ?? (q.get('issueKey') ?? '').split('-')[0];
-      const held = (k) => jira.userPermissions.has(k) && !(k === 'BROWSE_PROJECTS' && jira.noBrowse.has(project));
+      const held = (k) => jira.userPermissions.has(k) && !(k === 'BROWSE_PROJECTS' && jira.noBrowse.has(project))
+        && !(k === 'ADMINISTER_PROJECTS' && (siteWide || jira.notAdminOf.has(q.get('projectId'))));
       const permissions = Object.fromEntries(wanted.map((k) => [k, { key: k, havePermission: as === 'app' || held(k) }]));
       return ok({ permissions });
     }
@@ -251,6 +262,7 @@ function createJira() {
     }
     if (p === '/rest/servicedeskapi/request' && method === 'POST') {
       const type = jira.requestTypes.find((x) => x.id === String(body.requestTypeId));
+      if (!type) return err(400, 'The request type does not exist.');
       if (type) {
         const values = body.requestFieldValues ?? {};
         const missing = type.fields.filter((f) => f.required && !values[f.fieldId]);
@@ -283,7 +295,8 @@ function createJira() {
       jira.requests.push({ as, method, path: url.pathname, query: Object.fromEntries(url.searchParams), body, headers });
       if (jira.onRequest) await jira.onRequest({ as, method, url, body });
       const res = jira.override?.({ as, method, url, body }) ?? handle(as, method, url, body, headers);
-      const text = res.body === null || res.body === undefined ? '' : JSON.stringify(res.body);
+      // A string is sent as it is (an error page, a line of text), anything else as JSON.
+      const text = res.body === null || res.body === undefined ? '' : typeof res.body === 'string' ? res.body : JSON.stringify(res.body);
       return { status: res.status, ok: res.status >= 200 && res.status < 300, text: async () => text };
     },
   });
@@ -332,6 +345,9 @@ export function installForgeFakes() {
       for (const [k, v] of Object.entries(freshJira)) if (typeof v !== 'function') jira[k] = k === 'issues' ? new Map() : clone(v) ?? v;
       jira.userPermissions = new Set(freshJira.userPermissions);
       jira.noBrowse = new Set();
+      jira.notAdminOf = new Set();
+      jira.goneProjects = new Set();
+      jira.hiddenIssues = new Set();
       jira.closedAccounts = new Set();
       jira.reported = [];
       jira.requests = [];

@@ -3,7 +3,7 @@
 
 import { clockTime, JIRA_PRIORITY } from './adf.js';
 import { applyBatchDecision, applyReportDecision } from './decide.js';
-import { createRequest, serviceDeskIdOf } from './jira.js';
+import { createRequest, JiraError, serviceDeskIdOf } from './jira.js';
 import { findReport, reportDecisions } from './ops.js';
 import { reportFromText } from './parse.js';
 import { floorRequestType } from './requesttype.js';
@@ -77,7 +77,7 @@ export async function recordDecisionAction(payload, context) {
         recorded: true,
         item: `${out.item.productName} (${out.item.batchId})`,
         decision: out.label,
-        by: out.byName,
+        by: byText(out),
         recovered: money(out.ledgerEntry.recoveredCents),
         shrink: money(out.ledgerEntry.shrinkCents),
       };
@@ -104,7 +104,7 @@ export async function recordDecisionAction(payload, context) {
       item: refOf(r),
       decision: out.label,
       status: out.report.status,
-      by: out.byName,
+      by: byText(out),
       ...(out.ledgerEntry
         ? {
           recovered: money(out.ledgerEntry.recoveredCents),
@@ -116,6 +116,9 @@ export async function recordDecisionAction(payload, context) {
     };
   });
 }
+
+/** Who it was booked to; someone not on the roster is told it went to another name. */
+const byText = (out) => (out.linked === false ? `${out.byName} (you are not on the roster, so it is booked to them)` : out.byName);
 
 /** Accept the labels people say as well as the keys. */
 function normalise(decision) {
@@ -174,7 +177,7 @@ export async function reportIssueAction(payload) {
     const config = state.config ?? {};
     if (!config.projectId) return { error: 'No service project is connected yet. Open the Produce Floor page in Jira and connect one first.' };
     const serviceDeskId = config.serviceDeskId ?? (await serviceDeskIdOf(config.projectId));
-    if (!serviceDeskId) return { error: 'The connected project has no customer portal yet. Try again in a minute.' };
+    if (!serviceDeskId) return { error: 'The connected project has no customer portal: it may still be setting up, or it was deleted. Try again in a minute, or connect a project again on the Produce Floor page in Jira.' };
     // Set-up keeps a request type that needs only a summary. A project
     // connected before that looks for one now, without adding any.
     let { requestTypeId, requestTypeFields: fields } = config;
@@ -189,7 +192,23 @@ export async function reportIssueAction(payload) {
     const summary = line.length > 200 ? `${line.slice(0, 197)}...` : line;
     // A type without a description field refuses one.
     const description = Array.isArray(fields) && !fields.includes('description') ? undefined : what;
-    const created = await createRequest({ serviceDeskId, requestTypeId, summary, description });
+    let created;
+    try {
+      created = await createRequest({ serviceDeskId, requestTypeId, summary, description });
+    } catch (e) {
+      // The kept request type may have been deleted or changed since set-up:
+      // look again once, and raise it with the one found if that differs.
+      if (!(e instanceof JiraError) || ![400, 404].includes(e.status)) throw e;
+      const type = await floorRequestType(serviceDeskId, { as: 'user', create: false });
+      if (type.id === requestTypeId) throw e;
+      if (!type.id) {
+        await setConfig({ requestTypeId: null, requestTypeFields: null });
+        throw new Error(`${e.message} The request type Produce Floor raises reports with may have been changed or removed. Open Produce Floor in Jira and connect the project again so set-up can check it.`);
+      }
+      await setConfig({ requestTypeId: type.id, requestTypeFields: type.fields ?? null });
+      const desc = Array.isArray(type.fields) && !type.fields.includes('description') ? undefined : what;
+      created = await createRequest({ serviceDeskId, requestTypeId: type.id, summary, description: desc });
+    }
     const key = created.issueKey;
     const r = await triageNow(key);
     if (!r) return { raised: true, ticket: key, triage: 'Raised; it is triaged within a few seconds.' };

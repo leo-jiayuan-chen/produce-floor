@@ -132,3 +132,10 @@ test('the reply names who has it and by when, or when the next shift starts', ()
     assert.doesNotMatch(t, /—|–/);
   }
 });
+
+test('a decision by someone not on the roster says who it was booked to instead of naming them', () => {
+  const dump = flat(decisionComment({ label: 'Dump', byName: 'Priya Nair', via: 'on the floor map', linked: false, ledgerEntry: { recoveredCents: 0, shrinkCents: 1488 } }));
+  assert.equal(dump.trim(), 'Dump on the floor map: $14.88 shrink at cost. Booked to Priya Nair, since whoever chose it is not on the roster.');
+  const mop = flat(decisionComment({ label: 'Mop + sign', byName: 'Josh', via: 'in Rovo', linked: false, ledgerEntry: null }));
+  assert.equal(mop.trim(), 'Mop + sign in Rovo. Booked to Josh, since whoever chose it is not on the roster.');
+});

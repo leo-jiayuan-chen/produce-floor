@@ -9,9 +9,41 @@ export const APP_UUID = '59b3e92b-2148-4148-80f9-745e60c6decb';
 
 export class JiraError extends Error {
   constructor(what, status, body) {
-    super(`${what} failed (${status}): ${String(body).slice(0, 300)}`);
+    const { said, fields } = jiraSays(body);
+    super(`${what} failed (${status}): ${said || PLAIN[status] || (status >= 500 ? PLAIN[500] : 'Jira refused it.')}`);
     this.status = status;
+    /** Fields Jira named in a 400, e.g. projectKey when the key is taken. */
+    this.fields = fields;
+    this.body = String(body ?? '').slice(0, 2000);
   }
+}
+
+const PLAIN = {
+  401: 'Jira says you do not have permission for this.',
+  403: 'Jira says you do not have permission for this.',
+  404: 'Jira could not find it, or you cannot see it.',
+  429: 'Jira is busy. Try again in a minute.',
+  500: 'Jira had a problem. Try again in a minute.',
+};
+
+/** What Jira said in words, from its JSON error body; people see this, not the JSON. */
+function jiraSays(body) {
+  const raw = String(body ?? '').trim();
+  let out;
+  try {
+    out = JSON.parse(raw);
+  } catch {
+    // A short line of plain text reads fine; an HTML error page does not.
+    return { said: raw.length <= 300 && !raw.startsWith('<') ? raw : '', fields: [] };
+  }
+  const errors = out && typeof out.errors === 'object' && out.errors ? out.errors : {};
+  const words = [
+    ...(Array.isArray(out?.errorMessages) ? out.errorMessages : []),
+    ...Object.values(errors),
+    out?.errorMessage,
+    out?.message,
+  ].filter((s) => typeof s === 'string' && s.trim());
+  return { said: [...new Set(words)].join(' ').slice(0, 300), fields: Object.keys(errors) };
 }
 
 const json = { Accept: 'application/json', 'Content-Type': 'application/json' };
@@ -40,7 +72,8 @@ export function getComment(key, id) {
 }
 
 /**
- * Which of `permissions` the signed-in user has on a project or an issue.
+ * Which of `permissions` the signed-in user has on a project or an issue, or
+ * site-wide when neither is given (for ADMINISTER).
  * @returns {Promise<Record<string, boolean>>}
  */
 export async function myPermissions({ projectId, projectKey, issueKey, permissions }) {
@@ -49,7 +82,9 @@ export async function myPermissions({ projectId, projectKey, issueKey, permissio
     ? route`/rest/api/3/mypermissions?issueKey=${issueKey}&permissions=${list}`
     : projectKey
       ? route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=${list}`
-      : route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=${list}`;
+      : projectId
+        ? route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=${list}`
+        : route`/rest/api/3/mypermissions?permissions=${list}`;
   const out = await call('Check permissions', path, { as: 'user' });
   return Object.fromEntries(permissions.map((p) => [p, Boolean(out?.permissions?.[p]?.havePermission)]));
 }
@@ -283,7 +318,9 @@ export async function myself(as = 'user') {
 
 export async function createServiceProject({ key, name, leadAccountId }) {
   // Sites offer different templates. A 400 for a missing template comes back
-  // in the site's language, so any 400 moves on to the next one.
+  // in the site's language, so a 400 moves on to the next one, unless Jira
+  // names a field of ours (a key or name already taken), which every
+  // template would refuse the same way.
   const templates = [
     'com.atlassian.servicedesk:simplified-general-service-desk-business',
     'com.atlassian.servicedesk:simplified-facilities-service-desk',
@@ -301,6 +338,7 @@ export async function createServiceProject({ key, name, leadAccountId }) {
     } catch (e) {
       last = e;
       if (!(e instanceof JiraError) || e.status !== 400) throw e;
+      if (e.fields.some((f) => !/template|type/i.test(f))) throw e;
     }
   }
   throw last;

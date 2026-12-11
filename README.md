@@ -83,7 +83,9 @@ or space. Skip it or pick any template. The app does not use that project.
 If a project is already connected, the box is one bar instead: **Floor
 reports**, the project's name and key, and the buttons **Open queue**, **I'm
 on the roster as**, **Change project** and **Load demo store**. Press
-**Change project** to get the **Set up project** form.
+**Change project** to get the **Set up project** form. The site has one
+floor, so once a project is connected, only its admins or a Jira admin can
+change the project or load the demo store again.
 
 **Or use** with **Use project** connects a service project you already have.
 We suggest a new one: the app triages every new request in the connected
@@ -127,7 +129,9 @@ To have later work for one of them assigned to you in Jira, pick that name
 under **I'm on the roster as** in the set-up bar. An easy way to choose:
 after your first report, its internal note says "On it:" and a name (see
 Try it 1). The choice is saved at once, and the page says "You are on the
-roster as ...".
+roster as ...". A name already linked to someone else's account can only be
+taken by an admin. Until you link yourself, what you decide is booked to the
+lead on shift, and the note on the Jira request says so.
 
 ## Try it
 

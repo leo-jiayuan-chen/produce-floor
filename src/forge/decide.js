@@ -3,15 +3,16 @@
 
 import { decisionComment } from './adf.js';
 import { addComment, closeIssue, JiraError, myPermissions } from './jira.js';
-import { actingStaffId, decideBatch, decideReport, findReport } from './ops.js';
-import { loadState, newLedgerId, saveBatches, saveLedgerEntry, saveReport, withLock } from './storage.js';
+import { worksTheFloor } from './guard.js';
+import { actingStaffId, decideBatch, decideReport, findReport, isLinked } from './ops.js';
+import { getConfig, loadState, newLedgerId, saveBatches, saveLedgerEntry, saveReport, withLock } from './storage.js';
 
 const staffName = (state, id) => state.staff.find((s) => s.id === id)?.name ?? id;
 
-async function syncToJira(issueKey, { label, byName, via, ledgerEntry, close }) {
+async function syncToJira(issueKey, { label, byName, linked, via, ledgerEntry, close }) {
   const sync = { comment: false, closedAs: null, error: null };
   try {
-    await addComment(issueKey, decisionComment({ label, byName, via, ledgerEntry }));
+    await addComment(issueKey, decisionComment({ label, byName, linked, via, ledgerEntry }));
     sync.comment = true;
     if (close) {
       sync.closedAs = await closeIssue(issueKey);
@@ -27,8 +28,9 @@ async function syncToJira(issueKey, { label, byName, via, ledgerEntry, close }) 
 
 /**
  * The app writes to Jira as itself, so check first that the person asking
- * could comment on and move the request themselves. Only a clear "no" from
- * Jira stops them; a check that cannot run (no user in the call) does not.
+ * could comment on and move the request themselves. A "no" from Jira stops
+ * them, and so does Jira failing to answer (busy, down); only a check that
+ * cannot run at all (no user in the call) does not.
  */
 export async function assertCanWork(issueKey) {
   let perms;
@@ -37,6 +39,10 @@ export async function assertCanWork(issueKey) {
   } catch (e) {
     if (e instanceof JiraError && (e.status === 401 || e.status === 403 || e.status === 404)) {
       throw new Error(`You cannot work on ${issueKey} in Jira`);
+    }
+    if (e instanceof JiraError) {
+      console.warn(`Permission check for ${issueKey} failed: ${e.message}`);
+      throw new Error(`Jira could not check your permissions on ${issueKey} just now. Try again in a moment.`);
     }
     console.warn(`Permission check for ${issueKey} skipped: ${e.message}`);
     return;
@@ -64,6 +70,7 @@ export async function applyReportDecision({ ref, decision, gen, accountId, now =
   // since a lock name KVS refuses would only look like a busy report.
   if (!peek) throw new RangeError(`No report ${String(ref ?? '').trim()}`);
   if (peek.issueKey) await assertCanWork(peek.issueKey);
+  else await assertOnFloor();
   // One decision per report at a time: a second click or the agent acting at
   // the same moment finds it already done instead of booking it twice.
   const { out, by, state } = await withLock(`r:${peek.id.toUpperCase()}`, async () => {
@@ -76,18 +83,20 @@ export async function applyReportDecision({ ref, decision, gen, accountId, now =
     await saveReport(o.report);
     return { out: o, by: who, state: fresh };
   });
+  const linked = isLinked(state, accountId);
   const sync = out.report.issueKey
     ? await syncToJira(out.report.issueKey, {
-      label: out.label, byName: staffName(state, by), via, ledgerEntry: out.ledgerEntry, close: out.report.status === 'done',
+      label: out.label, byName: staffName(state, by), linked, via, ledgerEntry: out.ledgerEntry, close: out.report.status === 'done',
     })
     : null;
-  return { ...out, by, byName: staffName(state, by), sync, state };
+  return { ...out, by, byName: staffName(state, by), linked, sync, state };
 }
 
 /**
  * @param {{batchId: string, decision?: string, gen?: string, accountId?: string, now?: Date}} args
  */
 export async function applyBatchDecision({ batchId, decision, gen, accountId, now = new Date() }) {
+  await assertOnFloor();
   // Stock on hand is one record, so batch decisions take turns.
   return withLock('batches', async () => {
     const state = await loadState({ now });
@@ -96,6 +105,13 @@ export async function applyBatchDecision({ batchId, decision, gen, accountId, no
     const out = decideBatch(state, { batchId, decision, by, at: now, ledgerId: newLedgerId(now) });
     await saveLedgerEntry(out.ledgerEntry);
     await saveBatches(out.batches);
-    return { ...out, by, byName: staffName(state, by), state };
+    return { ...out, by, byName: staffName(state, by), linked: isLinked(state, accountId), state };
   });
+}
+
+/** Stock and demo items are the connected project's team's to act on. */
+async function assertOnFloor() {
+  if (!(await worksTheFloor(await getConfig()))) {
+    throw new Error('Only people who can see the connected service project in Jira can act on the floor.');
+  }
 }

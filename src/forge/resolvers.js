@@ -3,6 +3,7 @@
 
 import * as resolverModule from '@forge/resolver';
 import { applyBatchDecision, applyReportDecision } from './decide.js';
+import { runsTheFloor } from './guard.js';
 import { createServiceProject, getProject, getRequestType, listServiceDesks, myPermissions, myself, serviceDeskIdOf } from './jira.js';
 import { panelShows } from './panel.js';
 import { floorRequestType } from './requesttype.js';
@@ -27,22 +28,19 @@ async function floorFor(accountId) {
 }
 
 /**
- * What people wrote on a request is only for those who can see the project it
- * was raised in. A request from a project the floor has since moved away from
- * is checked against its own project; the rest against the connected one.
+ * What people wrote on a request is only for those who can see that request
+ * in Jira: checked per request, so a security level on it, or a move to
+ * another project, counts. Notes on demo items follow the connected project.
  */
 async function withoutHiddenNotes(items, config) {
-  const projectOf = (i) => (i.issueKey ? String(i.issueKey).split('-')[0].toUpperCase() : null);
-  const current = config.projectKey ? String(config.projectKey).toUpperCase() : null;
-  const others = [...new Set(items.filter((i) => i.note).map(projectOf).filter((k) => k && k !== current))];
+  const keys = [...new Set(items.filter((i) => i.note && i.issueKey).map((i) => String(i.issueKey).toUpperCase()))];
   const [own, ...seen] = await Promise.all([
     config.projectId ? canBrowse({ projectId: config.projectId }) : true,
-    ...others.map((k) => canBrowse({ projectKey: k })),
+    ...keys.map((issueKey) => canBrowse({ issueKey })),
   ]);
-  const allowed = new Map(others.map((k, n) => [k, seen[n]]));
+  const allowed = new Map(keys.map((k, n) => [k, seen[n]]));
   return items.map((i) => {
-    const k = projectOf(i);
-    if (k && k !== current ? allowed.get(k) : own) return i;
+    if (i.issueKey ? allowed.get(String(i.issueKey).toUpperCase()) : own) return i;
     const { note, ...rest } = i;
     return rest;
   });
@@ -98,6 +96,8 @@ floor.define('decideBatch', safe('decideBatch', async ({ batchId, decision, gen 
 }));
 
 floor.define('loadDemo', safe('loadDemo', async (_p, ctx) => {
+  // It wipes the demo stock and its bookings for everyone on the site.
+  if (!(await runsTheFloor(await getConfig()))) return { error: 'Only an admin of the connected project, or a Jira admin, can load the demo store again.' };
   await loadDemoStore(new Date());
   return floorFor(ctx.accountId);
 }));
@@ -109,6 +109,11 @@ floor.define('createProject', safe('createProject', async ({ key, name }, ctx) =
   const n = String(name ?? '').trim();
   if (!PROJECT_KEY.test(k)) return { error: 'Project key must be 2 to 10 letters or digits, starting with a letter' };
   if (!n) return { error: 'Give the project a name' };
+  const moving = await mayMoveFloor();
+  if (moving) return { error: moving };
+  // Said plainly here, rather than as Jira's refusal after trying each template.
+  const taken = await getProject(k, 'user').then(() => true, () => false);
+  if (taken) return { error: `There is already a project with the key ${k}. Pick another key, or connect that project with Use project.` };
   const me = await myself('user');
   const created = await createServiceProject({ key: k, name: n, leadAccountId: me.accountId });
   const projectKey = created.key ?? k;
@@ -123,12 +128,25 @@ floor.define('useProject', safe('useProject', async ({ id }, ctx) => {
   // Every new request in the connected project gets triaged, so only its admins may connect it.
   const perms = await myPermissions({ projectId: id, permissions: ['ADMINISTER_PROJECTS'] });
   if (!perms.ADMINISTER_PROJECTS) return { error: 'Only an admin of that project can connect it' };
+  const moving = await mayMoveFloor();
+  if (moving) return { error: moving };
   const p = await getProject(id, 'user');
   const serviceDeskId = await deskOf(p.id);
   await setConfig({ projectId: String(p.id), projectKey: p.key, projectName: p.name, serviceDeskId, requestTypeId: null, requestTypeFields: null });
   const requestType = await setUpRequestType(serviceDeskId ?? p.key);
   return { ...(await floorFor(ctx.accountId)), requestType };
 }));
+
+/**
+ * The site has one floor. Once it is connected, only those who run it may
+ * point it at another project. @returns {Promise<string|null>} why not, if not.
+ */
+async function mayMoveFloor() {
+  const config = await getConfig();
+  if (await runsTheFloor(config)) return null;
+  const name = config.projectName ?? config.projectKey ?? 'a project';
+  return `The floor is connected to ${name}. Only its admins, or a Jira admin, can move it to another project.`;
+}
 
 /**
  * Best effort: a just-created project's service desk can take a moment to
@@ -189,7 +207,13 @@ floor.define('linkMe', safe('linkMe', async ({ staffId }, ctx) => {
   const linkedAt = { ...(state.config?.staffLinkedAt ?? {}) };
   for (const [sid, acc] of Object.entries(map)) if (acc === ctx.accountId) { delete map[sid]; delete linkedAt[sid]; }
   if (staffId) {
-    if (!state.staff.some((s) => s.id === staffId)) return { error: 'Unknown team member' };
+    const member = state.staff.find((s) => s.id === staffId);
+    if (!member) return { error: 'Unknown team member' };
+    // Work and bookings follow the link, so taking someone else's needs an admin.
+    const holder = map[staffId];
+    if (holder && holder !== ctx.accountId && !(await runsTheFloor(state.config ?? {}))) {
+      return { error: `${member.name} is already linked to another Jira account. They can change it on their floor page, or ask a project admin.` };
+    }
     map[staffId] = ctx.accountId;
     // Kept for personal data reporting (src/forge/privacy.js).
     linkedAt[staffId] = new Date().toISOString();

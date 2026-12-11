@@ -350,3 +350,102 @@ test('a ref with extra words in it is answered at once as not found, without tak
   assert.match(out.error, /^No report R-0652 \(blueberries\)$/);
   assert.deepEqual(fakes.kvs.calls.filter((c) => c.key.startsWith('pd:lock:')), []);
 });
+
+test('once a project is connected, only its admins or a Jira admin can move the floor or load the demo again', T, async () => {
+  fakes.reset();
+  fakes.jira.projects = [{ id: '10000', key: 'PF', name: 'Produce Floor' }, { id: '10001', key: 'IT', name: 'IT Help' }];
+  fakes.jira.desks = [{ id: '1', projectId: '10000' }, { id: '2', projectId: '10001' }];
+  await storage.setConfig({ projectId: '10000', projectKey: 'PF', projectName: 'Produce Floor' });
+  // An admin of IT Help only.
+  fakes.jira.notAdminOf.add('10000');
+  let out = await call(floorHandler, 'useProject', { id: '10001' });
+  assert.match(out.error, /connected to Produce Floor\. Only its admins, or a Jira admin, can move it/);
+  out = await call(floorHandler, 'createProject', { key: 'NEW', name: 'New floor' });
+  assert.match(out.error, /connected to Produce Floor/);
+  assert.ok(!fakes.jira.projects.some((p) => p.key === 'NEW'), 'no project is made');
+  assert.match((await call(floorHandler, 'loadDemo')).error, /Only an admin of the connected project, or a Jira admin/);
+  assert.equal((await storage.getConfig()).projectId, '10000');
+  // A Jira admin may.
+  fakes.jira.userPermissions.add('ADMINISTER');
+  out = await call(floorHandler, 'useProject', { id: '10001' });
+  assert.equal(out.error, undefined);
+  assert.equal((await storage.getConfig()).projectKey, 'IT');
+});
+
+test('a floor whose project is gone can be moved by a Jira admin only; a busy Jira is not a yes', T, async () => {
+  fakes.reset();
+  fakes.jira.projects = [{ id: '10001', key: 'IT', name: 'IT Help' }];
+  fakes.jira.desks = [{ id: '2', projectId: '10001' }];
+  await storage.setConfig({ projectId: '10000', projectKey: 'PF', projectName: 'Produce Floor' });
+  fakes.jira.goneProjects.add('10000');
+  assert.match((await call(floorHandler, 'useProject', { id: '10001' })).error, /Only its admins, or a Jira admin/);
+  fakes.jira.userPermissions.add('ADMINISTER');
+  assert.equal((await call(floorHandler, 'useProject', { id: '10001' })).error, undefined);
+  fakes.jira.permissionStatus = 429;
+  assert.match((await call(floorHandler, 'loadDemo')).error, /could not check your permissions just now/);
+});
+
+test('someone else\'s roster link is not taken over, except by an admin', T, async () => {
+  fakes.reset();
+  await storage.setConfig({ projectId: '10000', staffAccounts: { S01: 'acc-2' } });
+  fakes.jira.notAdminOf.add('10000');
+  const out = await call(floorHandler, 'linkMe', { staffId: 'S01' });
+  assert.match(out.error, /already linked to another Jira account/);
+  assert.deepEqual((await storage.getConfig()).staffAccounts, { S01: 'acc-2' });
+  fakes.jira.notAdminOf.clear();
+  assert.equal((await call(floorHandler, 'linkMe', { staffId: 'S01' })).error, undefined);
+  assert.deepEqual((await storage.getConfig()).staffAccounts, { S01: 'acc-1' });
+});
+
+test('a note on a request this person cannot open in Jira is not shown, though they can browse the project', T, async () => {
+  fakes.reset();
+  await storage.setConfig({ projectId: '10000', projectKey: 'PF' });
+  const sample = (await storage.loadState()).reports.find((r) => r.note && r.status === 'open');
+  await storage.saveReport({ ...sample, id: 'PF-9', issueKey: 'PF-9', source: 'jira', note: 'Customer slipped near the salad cooler' });
+  const noteOf = (out, key) => out.floor.items.find((i) => i.key === key)?.note;
+  assert.equal(noteOf(await call(floorHandler, 'getFloor'), 'PF-9'), 'Customer slipped near the salad cooler');
+  // A security level on the request hides it from them.
+  fakes.jira.hiddenIssues.add('PF-9');
+  const out = await call(floorHandler, 'getFloor');
+  assert.ok(out.floor.items.some((i) => i.key === 'PF-9'), 'still on the floor');
+  assert.equal(noteOf(out, 'PF-9'), undefined);
+  assert.ok(out.floor.items.some((i) => i.note && !i.issueKey), 'demo notes follow the connected project');
+});
+
+test('acting on demo stock and items needs the connected project in Jira', T, async () => {
+  fakes.reset();
+  await storage.setConfig({ projectId: '10000', projectKey: 'PF' });
+  const first = await call(floorHandler, 'getFloor');
+  const booked = (await storage.loadState()).ledger.length;
+  fakes.jira.userPermissions.delete('BROWSE_PROJECTS');
+  const batch = first.floor.markdown[0];
+  const refusedBatch = await call(floorHandler, 'decideBatch', { batchId: batch.batchId, gen: first.gen });
+  assert.match(refusedBatch.error, /Only people who can see the connected service project/);
+  const item = first.floor.items.find((i) => !i.issueKey && i.status === 'open');
+  const refusedItem = await call(floorHandler, 'decide', { ref: item.key, gen: first.gen });
+  assert.match(refusedItem.error, /Only people who can see the connected service project/);
+  const state = await storage.loadState();
+  assert.equal(state.ledger.length, booked, 'nothing booked');
+  assert.equal(state.reports.find((r) => r.id === item.key)?.status, 'open');
+});
+
+test('making a project says plainly when its key or name is taken, without trying every template', T, async () => {
+  fakes.reset();
+  fakes.jira.projects = [{ id: '10000', key: 'PF', name: 'Produce Floor' }];
+  let out = await call(floorHandler, 'createProject', { key: 'pf', name: 'Another floor' });
+  assert.match(out.error, /already a project with the key PF\. Pick another key, or connect that project with Use project/);
+  const posts = () => fakes.jira.requests.filter((r) => r.method === 'POST' && r.path === '/rest/api/3/project').length;
+  assert.equal(posts(), 0);
+  fakes.jira.override = ({ method, url }) => (method === 'POST' && url.pathname === '/rest/api/3/project'
+    ? { status: 400, body: { errorMessages: [], errors: { projectName: 'A project with that name already exists.' } } }
+    : undefined);
+  out = await call(floorHandler, 'createProject', { key: 'NEW', name: 'Produce Floor' });
+  assert.equal(out.error, 'Create project failed (400): A project with that name already exists.');
+  assert.equal(posts(), 1);
+  // An error page from Jira is not shown as it is.
+  fakes.jira.override = ({ method, url }) => (method === 'POST' && url.pathname === '/rest/api/3/project'
+    ? { status: 502, body: '<html><body>Bad gateway</body></html>' }
+    : undefined);
+  out = await call(floorHandler, 'createProject', { key: 'NEW', name: 'New floor' });
+  assert.equal(out.error, 'Create project failed (502): Jira had a problem. Try again in a minute.');
+});

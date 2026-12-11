@@ -10,7 +10,7 @@ import { intakeReport } from './intake.js';
 import {
   addComment, addLabels, assignIssue, findPanelValue, getComment, getIssue, getIssueProperty, linkDuplicate, setIssueProperty, setPriority, TRIAGE_PROPERTY,
 } from './jira.js';
-import { actingStaffId, DECISION_LABELS, decideReport, reportDecisions } from './ops.js';
+import { actingStaffId, DECISION_LABELS, decideReport, isLinked, reportDecisions } from './ops.js';
 import { reportFromRequest } from './parse.js';
 import { getBatches, getConfig, getReport, loadState, newLedgerId, saveBatches, saveLedgerEntry, saveReport, withLock } from './storage.js';
 import { takeOffShelf } from '../domain/expiry.js';
@@ -328,7 +328,7 @@ async function onUpdated(event) {
     await saveReport({ ...out.report, closedIn: 'jira' });
     if (out.ledgerEntry) {
       const byName = state.staff.find((s) => s.id === by)?.name ?? by;
-      await addComment(key, decisionComment({ label: out.label, byName, via: 'when the request was closed', ledgerEntry: out.ledgerEntry }));
+      await addComment(key, decisionComment({ label: out.label, byName, linked: isLinked(state, event.atlassianId), via: 'when the request was closed', ledgerEntry: out.ledgerEntry }));
     }
     console.log(`${key}: closed in Jira as ${out.decision}`);
   });

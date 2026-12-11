@@ -72,6 +72,11 @@ export function batchDecisions(state, item) {
   return keys.map((key) => ({ key, label: DECISION_LABELS[key] }));
 }
 
+/** Whether this Jira account is linked to someone on the roster. */
+export function isLinked(state, accountId) {
+  return Boolean(accountId) && Object.values(state.config?.staffAccounts ?? {}).includes(accountId);
+}
+
 /**
  * Staff member recorded as deciding: the mapped Jira user, else the lead on
  * shift, else the first lead in the roster.

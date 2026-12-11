@@ -269,7 +269,7 @@ test('closing a request in Jira books the stock once, and the entry survives a d
   const entry = (await storage.loadState()).ledger.find((l) => l.id === report.ledgerId);
   assert.ok(entry, 'the write-off is in the ledger');
   assert.equal(entry.issueKey, 'PF-5');
-  assert.match(said(issueOf('PF-5').comments.at(-1)), /^Dump by .+ when the request was closed: \$\d+\.\d\d shrink at cost/);
+  assert.match(said(issueOf('PF-5').comments.at(-1)), /^Dump when the request was closed: \$\d+\.\d\d shrink at cost\. Booked to .+, since whoever chose it is not on the roster\.$/m);
   // Another update event books nothing more.
   await updated('PF-5');
   assert.equal((await storage.loadState()).ledger.filter((l) => l.issueKey === 'PF-5').length, 1);
@@ -639,4 +639,44 @@ test('with nobody on shift the reply says when the next shift starts; with no ro
     // The cached history is keyed by when it was loaded, the same frozen moment in every test.
     storage.dropHistoryCache();
   }
+});
+
+test('Jira too busy to check permissions on a request is not taken as a yes', T, async () => {
+  await setUp();
+  await raised('PF-10', HAZARD);
+  fakes.jira.permissionStatus = 429;
+  await assert.rejects(applyReportDecision({ ref: 'PF-10' }), /could not check your permissions on PF-10 just now/);
+  assert.equal((await storage.getReport('PF-10')).status, 'open');
+});
+
+test('the note on the request names the person only when they are on the roster', T, async () => {
+  await setUp({ staffAccounts: { S05: 'acc-5' } });
+  await raised('PF-12', MOULDY);
+  const mine = await applyReportDecision({ ref: 'PF-12', accountId: 'acc-5' });
+  assert.equal(mine.linked, true);
+  assert.match(said(issueOf('PF-12').comments.at(-1)), /^Dump by .+ on the floor map: \$\d+\.\d\d shrink at cost\s*$/);
+  await raised('PF-10', HAZARD);
+  const other = await applyReportDecision({ ref: 'PF-10', accountId: 'acc-9' });
+  assert.equal(other.linked, false);
+  const note = said(issueOf('PF-10').comments.at(-1));
+  assert.match(note, / on the floor map\. Booked to .+, since whoever chose it is not on the roster\./);
+  assert.doesNotMatch(note, / by /);
+});
+
+test('requests deleted or closed in Jira without the work are not counted as done this shift', T, async () => {
+  await setUp();
+  await raised('PF-5', MOULDY);
+  await raised('PF-10', HAZARD);
+  await raised('PF-11', GAP);
+  await deleted('PF-5');
+  fakes.jira.setStatus('PF-10', "Won't do", 'done', "Won't Do");
+  await updated('PF-10');
+  assert.equal((await storage.getReport('PF-10')).resolution, 'cancelled');
+  fakes.jira.setStatus('PF-11', 'Resolved', 'done', 'Done');
+  await updated('PF-11');
+  const { handoverView } = await import('../src/forge/views.js');
+  const done = handoverView(await storage.loadState(), { now: new Date() }).doneThisShift.join(' | ');
+  assert.match(done, /PF-11/);
+  assert.doesNotMatch(done, /PF-5\b/);
+  assert.doesNotMatch(done, /PF-10\b/);
 });

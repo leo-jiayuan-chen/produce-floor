@@ -148,14 +148,19 @@ export function reopenedBookedComment(label) {
   );
 }
 
-/** Internal note when a decision is made in the app or the Jira request is closed. */
-export function decisionComment({ label, byName, via, ledgerEntry }) {
-  const parts = [strong(label), text(` by ${byName} ${via}`)];
+/**
+ * Internal note when a decision is made in the app or the Jira request is
+ * closed. Someone not linked to the roster is not named as a team member:
+ * the note says who it was booked to instead.
+ */
+export function decisionComment({ label, byName, via, ledgerEntry, linked = true }) {
+  const parts = [strong(label), text(linked ? ` by ${byName} ${via}` : ` ${via}`)];
   if (ledgerEntry) {
     const money = [];
     if (ledgerEntry.recoveredCents > 0) money.push(`recovered ${formatCents(ledgerEntry.recoveredCents)}`);
     money.push(`${formatCents(ledgerEntry.shrinkCents)} shrink at cost`);
     parts.push(text(`: ${money.join(', ')}`));
   }
+  if (!linked) parts.push(text(`. Booked to ${byName}, since whoever chose it is not on the roster.`));
   return doc(para(...parts));
 }

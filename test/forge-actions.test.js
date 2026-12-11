@@ -274,3 +274,41 @@ test('asked about this week early on a Monday, the agent gets last week and is t
     mock.timers.setTime(Date.parse(NOW));
   }
 });
+
+test('Rovo acts on the floor only for people who can see the connected project, and says who it was booked to', T, async () => {
+  fakes.reset();
+  await storage.setConfig({ projectId: '10000' });
+  const tomato = latest(await storage.loadState(), (r) => r.productId === 'truss-tomato');
+  const out = await actions.recordDecisionAction({ ref: tomato.id, decision: '50% off' }, { principal: { accountId: 'acc-9' } });
+  assert.equal(out.recorded, true, out.error);
+  assert.match(out.by, /^.+ \(you are not on the roster, so it is booked to them\)$/);
+  fakes.jira.userPermissions.delete('BROWSE_PROJECTS');
+  const row = (await actions.markdownAction({})).items[0];
+  const batch = await actions.recordDecisionAction({ ref: row.batchId }, { principal: { accountId: 'acc-9' } });
+  assert.match(batch.error, /Only people who can see the connected service project/);
+  const lemon = latest(await storage.loadState(), (r) => r.type !== 'hazard' && !r.issueKey);
+  const item = await actions.recordDecisionAction({ ref: lemon.id }, { principal: { accountId: 'acc-9' } });
+  assert.match(item.error, /Only people who can see the connected service project/);
+});
+
+test('when the kept request type is gone, Rovo looks again once and raises it with the one it finds', T, async () => {
+  fakes.reset();
+  fakes.jira.requestTypes = [
+    { id: '5', name: 'Emailed request', issueTypeId: '10005', groupIds: [], fields: [{ fieldId: 'summary', required: true }, { fieldId: 'description', required: false }] },
+  ];
+  await storage.setConfig({ projectId: '10000', serviceDeskId: '7', requestTypeId: '12', requestTypeFields: ['summary'] });
+  const out = await actions.reportIssueAction({ what: 'water on the floor by the bananas, slippery' });
+  assert.equal(out.raised, true, out.error);
+  assert.equal(fakes.jira.issues.get(out.ticket).requestTypeId, '5');
+  assert.equal((await storage.getConfig()).requestTypeId, '5');
+  // With none left that needs only a summary, it says how to fix it and forgets the old one.
+  fakes.reset();
+  fakes.jira.requestTypes = [
+    { id: '1', name: 'Report a maintenance issue', issueTypeId: '10001', groupIds: ['1'], fields: [{ fieldId: 'summary', required: true }, { fieldId: 'customfield_10051', required: true }] },
+  ];
+  await storage.setConfig({ projectId: '10000', serviceDeskId: '7', requestTypeId: '12', requestTypeFields: ['summary'] });
+  const refused = await actions.reportIssueAction({ what: 'water on the floor by the bananas, slippery' });
+  assert.match(refused.error, /^Raise request failed \(400\): The request type does not exist\. The request type Produce Floor raises reports with may have been changed or removed/);
+  assert.equal((await storage.getConfig()).requestTypeId, null);
+  assert.equal(fakes.jira.issues.size, 0);
+});

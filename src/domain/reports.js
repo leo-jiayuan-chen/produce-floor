@@ -385,8 +385,10 @@ export function shiftHandover({ reports, ledger = [], staff = [], shifts = [], z
       duplicateOf: r.duplicateOf ?? null,
     }))
     .sort((a, b) => (a.id < b.id ? -1 : 1));
+  // A request deleted in Jira, or closed there without the work (cancelled,
+  // won't do), was not done by anyone on the shift.
   const completed = reports
-    .filter((r) => r.status === 'done' && r.resolvedAt)
+    .filter((r) => r.status === 'done' && r.resolvedAt && r.resolution !== 'deleted' && r.resolution !== 'cancelled')
     .filter((r) => {
       const at = toDate(r.resolvedAt).getTime();
       return at >= sinceMs && at <= nowMs;
