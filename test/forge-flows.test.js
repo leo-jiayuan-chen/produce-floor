@@ -126,8 +126,8 @@ test('a request missing details asks the reporter once, in public, and reads eve
     assert.equal(internal(reply), false);
     assert.match(said(reply), /^Thanks\. \S+ has this and will sort it by \d\d:\d\d\./);
     // Created and commented take the same lock per request; saving the report takes the intake lock,
-    // and the last write after Jira takes the report's own lock.
-    assert.deepEqual([...new Set(fakes.locks())].sort(), ['pd:lock:intake', 'pd:lock:r:PF-2', 'pd:lock:t:PF-2']);
+    // taking the damaged stock off the shelf the stock lock, and the last write after Jira the report's own lock.
+    assert.deepEqual([...new Set(fakes.locks())].sort(), ['pd:lock:batches', 'pd:lock:intake', 'pd:lock:r:PF-2', 'pd:lock:t:PF-2']);
   } finally {
     restore();
   }
@@ -152,6 +152,24 @@ test('a created event that comes again after the app asked for details neither a
   } finally {
     restore();
   }
+});
+
+test('damaged stock leaves what is on sale once, so its batch is not marked down or written off again', T, async () => {
+  await setUp();
+  const state = await storage.loadState();
+  // A product on today's markdown list, reported damaged.
+  const row = markdownList({ batches: state.batches, products: state.products, now: NOW, store: state.store })[0];
+  const product = state.products.find((p) => p.id === row.productId);
+  const stock = (s) => s.batches.filter((b) => b.productId === product.id).reduce((n, b) => n + b.qty, 0);
+  const before = stock(state);
+  const qty = product.unit === 'kg' ? 1.5 : 2;
+  await raised('PF-44', { type: 'damaged', zoneId: product.zoneId, productId: product.id, qty, grade: 'C' });
+  const after = await storage.loadState();
+  assert.equal(Math.round((before - stock(after)) * 10) / 10, qty);
+  // A repeat of it is the same stock.
+  await raised('PF-45', { type: 'damaged', zoneId: product.zoneId, productId: product.id, qty, grade: 'C' });
+  assert.equal((await storage.getReport('PF-45')).duplicateOf, 'PF-44');
+  assert.equal(stock(await storage.loadState()), stock(after));
 });
 
 test('two reports of the same thing a second apart are one repeat, also when the later one is triaged first', T, async () => {

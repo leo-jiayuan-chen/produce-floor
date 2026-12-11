@@ -12,7 +12,8 @@ import {
 } from './jira.js';
 import { actingStaffId, DECISION_LABELS, decideReport, reportDecisions } from './ops.js';
 import { reportFromRequest } from './parse.js';
-import { getConfig, getReport, loadState, newLedgerId, saveLedgerEntry, saveReport, withLock } from './storage.js';
+import { getBatches, getConfig, getReport, loadState, newLedgerId, saveBatches, saveLedgerEntry, saveReport, withLock } from './storage.js';
+import { takeOffShelf } from '../domain/expiry.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const toIso = (at) => new Date(at).toISOString();
@@ -144,7 +145,27 @@ async function triageIssue(key, config, { panel, replies = [], asked = null }) {
     await saveReport(made);
     return { report: made, fresh: latest };
   }, { waitMs: 15000 });
+  if (report.type === 'damaged' && !report.duplicateOf) await takeDamagedStock(key, report, fresh);
   await writeTriage(key, report, fresh, config);
+}
+
+/**
+ * Damaged stock is off the shelf, so it leaves what is on sale (as in the demo
+ * history) and is not marked down or written off again with its batch. A
+ * repeat report is the same stock and takes nothing. If this fails the report
+ * still stands; only the markdown list may show that stock a while longer.
+ */
+async function takeDamagedStock(key, report, state) {
+  const product = state.products.find((p) => p.id === report.productId);
+  if (!product || !(report.qty > 0)) return;
+  try {
+    await withLock('batches', async () => {
+      const batches = await getBatches();
+      await saveBatches(takeOffShelf({ batches, product, qty: report.qty, now: new Date(), store: state.store }));
+    });
+  } catch (e) {
+    console.warn(`${key}: damaged stock not taken off the markdown list: ${e.message}`);
+  }
 }
 
 /** Labels for a triaged request: type, zone and product, such as pf-damaged, pf-zone-berries, pf-strawberry. */

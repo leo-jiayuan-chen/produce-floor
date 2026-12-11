@@ -35,6 +35,29 @@ export const NEAR_EXPIRY_DAYS = 1;
 /** Fragile (markdownEarly) lines are marked down 30% with this many days left. */
 export const EARLY_MARKDOWN_DAYS = 2;
 
+/**
+ * Damaged stock taken off the shelf: it comes out of the oldest stock still on
+ * sale, as when the demo history is built, so it is not marked down or written
+ * off a second time. What cannot be found on sale is left as it is.
+ * @param {{batches: Batch[], product: Product, qty: number, now: Date|string, store: Store}} args
+ * @returns {Batch[]} the batches, with the stock taken out
+ */
+export function takeOffShelf({ batches, product, qty, now, store }) {
+  const at = toDate(now).getTime();
+  const onSale = batches
+    .filter((b) => b.productId === product.id && b.qty > 0 && toDate(b.receivedAt).getTime() <= at && daysRemaining(b, product, now, store) >= 0)
+    .sort((a, b) => toDate(a.receivedAt).getTime() - toDate(b.receivedAt).getTime());
+  const taken = new Map();
+  let left = qty > 0 ? qty : 0;
+  for (const b of onSale) {
+    if (left <= 0) break;
+    const take = Math.min(b.qty, left);
+    taken.set(b, take);
+    left = roundQty(product, left - take);
+  }
+  return batches.map((b) => (taken.has(b) ? { ...b, qty: roundQty(product, b.qty - taken.get(b)) } : b));
+}
+
 /** Whole local calendar days since the batch arrived. */
 export function daysOnShelf(batch, now, store) {
   const tz = storeTimeZone(store);

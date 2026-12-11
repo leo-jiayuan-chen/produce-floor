@@ -9,6 +9,7 @@ import {
   daysRemaining,
   markdownList,
   stockOnHand,
+  takeOffShelf,
   todaysExpiryList,
 } from '../src/domain/expiry.js';
 import { MIN_STICKER_KG, allowedOptions, decideStock } from '../src/domain/disposition.js';
@@ -288,4 +289,20 @@ test('markdown list ignores empty batches, future deliveries and unknown product
   ];
   assert.deepEqual(markdownList({ batches, products, now: NOW, store }), []);
   assert.equal(todaysExpiryList, markdownList);
+});
+
+test('damaged stock comes out of the oldest stock on sale, never out of stock not in yet or past its life', () => {
+  const batches = [
+    batch('new', 'spinach', 10, '2026-12-15 06:00'),
+    batch('old', 'spinach', 4, '2026-12-14 06:00'),
+    batch('dead', 'spinach', 9, '2026-12-10 06:00'), // past its 3 days
+    batch('later', 'spinach', 9, '2026-12-16 06:00'), // tomorrow's delivery
+    batch('spud', 'potato', 20, '2026-12-14 06:00'),
+  ];
+  const left = (out) => Object.fromEntries(out.map((b) => [b.batchId, b.qty]));
+  assert.deepEqual(left(takeOffShelf({ batches, product: spinach, qty: 6, now: NOW, store })), { new: 8, old: 0, dead: 9, later: 9, spud: 20 });
+  // More than is on sale takes what there is; the input is not changed.
+  assert.deepEqual(left(takeOffShelf({ batches, product: spinach, qty: 99, now: NOW, store })), { new: 0, old: 0, dead: 9, later: 9, spud: 20 });
+  assert.equal(batches[0].qty, 10);
+  assert.equal(takeOffShelf({ batches, product: potato, qty: 2.3, now: NOW, store })[4].qty, 17.7);
 });

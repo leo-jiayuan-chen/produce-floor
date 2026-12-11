@@ -270,6 +270,11 @@ export async function saveLedgerEntry(entry) {
   await touch();
 }
 
+/** Stock on hand alone, without the rest of the state. */
+export async function getBatches() {
+  return (await kvs.get(BATCHES)) ?? [];
+}
+
 export async function saveBatches(batches) {
   await kvs.set(BATCHES, batches);
   await touch();
