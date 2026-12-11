@@ -127,8 +127,10 @@ function missing() {
 }
 const valid = () => !!F.type && missing().length === 0;
 
+// Typing is saved 150 ms after the last key; a pick, or leaving the field, is
+// saved at once, so pressing Send straight after never sends the older value.
 let pending = null;
-function submit() {
+function submit(wait = 150) {
   clearTimeout(pending);
   pending = setTimeout(() => {
     // Nothing picked: leave the form alone so other request types still send.
@@ -139,13 +141,13 @@ function submit() {
     const r = report();
     const fields = Object.entries(r).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([key, value]) => ({ key, value }));
     view.submit({ fields, isValid: valid() }).catch((e) => { $('#err').textContent = `Could not save the report details: ${e?.message ?? e}`; });
-  }, 150);
+  }, wait);
 }
 
 function update(patch) {
   Object.assign(F, patch);
   render();
-  submit();
+  submit(0);
 }
 
 function stepQty(dir) {
@@ -181,6 +183,8 @@ $('#zone').addEventListener('change', (e) => {
 $('#product').addEventListener('change', (e) => update({ productId: e.target.value }));
 $('#qty').addEventListener('input', (e) => { F.qty = e.target.value; renderNeed(); submit(); });
 $('#facings').addEventListener('input', (e) => { F.facingsEmpty = e.target.value; renderNeed(); submit(); });
+$('#qty').addEventListener('change', () => submit(0));
+$('#facings').addEventListener('change', () => submit(0));
 $('#form').addEventListener('submit', (e) => e.preventDefault());
 
 // Step out of the request: no fields, nothing that stops it being sent.

@@ -300,3 +300,39 @@ test('a decision on the floor says what was done, to what, and the money', T, as
   assert.match(md.done.what, new RegExp(`${batch.productName}$`));
   assert.ok(md.done.recoveredCents + md.done.shrinkCents > 0);
 });
+
+test('a click from a page showing a demo store that was since reloaded is refused, not booked on another item', T, async () => {
+  fakes.reset();
+  const first = await call(floorHandler, 'getFloor');
+  assert.ok(first.gen);
+  const item = first.floor.items.find((i) => i.type === 'damaged' && i.status === 'open' && !i.heldBack);
+  const batch = first.floor.markdown[0];
+  mock.timers.setTime(Date.parse(NOW) + 7 * 3600_000);
+  try {
+    const again = await call(floorHandler, 'loadDemo');
+    assert.notEqual(again.gen, first.gen);
+    const ledger = () => [...fakes.kvs.data.keys()].filter((k) => k.startsWith('pd:l:')).length;
+    const before = ledger();
+    const stale = await call(floorHandler, 'decide', { ref: item.key, decision: 'dump', gen: first.gen });
+    assert.match(stale.error, /demo store was rebuilt/);
+    const staleBatch = await call(floorHandler, 'decideBatch', { batchId: batch.batchId, decision: batch.decisions[0].key, gen: first.gen });
+    assert.match(staleBatch.error, /demo store was rebuilt/);
+    assert.equal(ledger(), before, 'nothing booked');
+    // The page refreshes and tries again with the store it now shows.
+    const now = again.floor.items.find((i) => i.type === 'damaged' && i.status === 'open' && !i.heldBack);
+    const ok = await call(floorHandler, 'decide', { ref: now.key, decision: 'dump', gen: again.gen });
+    assert.equal(ok.error, undefined);
+    assert.equal(ledger(), before + 1);
+  } finally {
+    mock.timers.setTime(Date.parse(NOW));
+  }
+});
+
+test('a ref with extra words in it is answered at once as not found, without taking a lock', T, async () => {
+  fakes.reset();
+  await call(floorHandler, 'getFloor');
+  fakes.kvs.calls.length = 0;
+  const out = await call(floorHandler, 'decide', { ref: 'R-0652 (blueberries)', decision: 'dump' });
+  assert.match(out.error, /^No report R-0652 \(blueberries\)$/);
+  assert.deepEqual(fakes.kvs.calls.filter((c) => c.key.startsWith('pd:lock:')), []);
+});

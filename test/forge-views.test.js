@@ -233,6 +233,13 @@ test('ten minutes or less is soon; overdue counts the minutes past', () => {
   assert.equal(late.late, 5);
 });
 
+test('an open report due on another day says which day, also one overdue since yesterday', () => {
+  const s = state();
+  assert.equal(dueState(s, { status: 'open', dueAt: '2026-12-02T21:00:00.000Z' }, NOW).at, 'Thu 08:00'); // next shift
+  assert.equal(dueState(s, { status: 'open', dueAt: minutesFromNow(30) }, NOW).at, '14:45');
+  assert.equal(dueState(s, { status: 'open', dueAt: '2026-12-01T00:00:00.000Z' }, NOW).at, 'Tue 11:00');
+});
+
 test('within a priority, the report due first comes first', () => {
   const s = state();
   const base = s.reports.find((r) => r.type === 'price' && r.source === 'demo' && r.status === 'open');

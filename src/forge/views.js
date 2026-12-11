@@ -110,7 +110,8 @@ export function dueState(state, r, now) {
     return { s: 'paused', at, due: Boolean(r.expectedDeliveryAt) && toDate(r.expectedDeliveryAt).getTime() <= toDate(now).getTime() };
   }
   const left = Math.round(minutesBetween(now, r.dueAt));
-  const at = clockTime(r.dueAt, state.store);
+  // Due on the next shift (after a night with nobody on) says which day.
+  const at = dayClock(r.dueAt, now, state.store);
   if (isOverdue(r, now)) return { s: 'over', at, late: -left, lateText: durationText(-left) };
   return { s: left <= 10 ? 'soon' : 'ok', at, left };
 }

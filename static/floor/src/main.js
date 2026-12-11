@@ -43,8 +43,9 @@ let D = null;            // adapted floor payload
 let ME = { staffId: null };
 // What the page last loaded: the store's revision and when, so the minute
 // check can skip reloading the whole floor when nothing changed.
-const SEEN = { rev: null, at: 0 };
-const seen = (res) => { SEEN.rev = res.rev ?? null; SEEN.at = Date.now(); };
+// rev: last change seen; gen: which demo store the page shows (sent with each decision).
+const SEEN = { rev: null, at: 0, gen: null };
+const seen = (res) => { SEEN.rev = res.rev ?? null; SEEN.at = Date.now(); if (res.gen !== undefined) SEEN.gen = res.gen; };
 const UI = {
   view: 'status', selected: null, busy: false, rovo: false, setupOpen: false, projects: null, resetArmed: false, error: null,
   flash: null,       // { where, text }: the short message after an action
@@ -122,9 +123,11 @@ function adapt(f) {
 
 const ZONE = (id) => D.zoneById[id] ?? { id, name: id, pin: id, code: '', fixtureName: '', open: 0, overdue: 0, cents: 0, risk: 'ok' };
 const PRODUCT = (id) => D.products[id] ?? { name: id, color: '#8CC05A', r: 0.13 };
-const zoneItems = (id) => D.items.filter((i) => i.zone === id).sort(byUrgency);
-const dueKey = (d) => (d.s === 'paused' ? '99' : d.at ?? '99');
-const byUrgency = (a, b) => a.n - b.n || (b.due.s === 'over') - (a.due.s === 'over') || dueKey(a.due).localeCompare(dueKey(b.due));
+// The app sends items most urgent first (priority, then due time). Keep that
+// order; within a priority, items waiting for a delivery go last. Sorting on
+// the shown "HH:MM" would put 00:05 tomorrow before 23:42 tonight.
+const zoneItems = (id) => D.items.filter((i) => i.zone === id).sort(waitingLast);
+const waitingLast = (a, b) => a.n - b.n || (a.due.s === 'paused') - (b.due.s === 'paused');
 const hasGap = (zoneId, pid) => D.items.some((i) => i.zone === zoneId && i.type === 'gap' && i.product === pid);
 const itemTitle = (i) => i.productName ?? i.title;
 
@@ -217,7 +220,22 @@ async function refresh() {
   seen(res);
   D = adapt(res.floor);
   ME = res.me ?? ME;
+  const keep = focusKey(document.activeElement);
   renderAll();
+  if (keep && (!document.activeElement || document.activeElement === document.body)) $(keep)?.focus({ preventScroll: true });
+}
+// A refresh redraws the page; keep the keyboard on the same pin or control.
+function focusKey(el) {
+  if (!el || el === document.body) return null;
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  if (el.matches('#panel h2')) return '#panel h2';
+  if (el.matches('.pin') && el.dataset.zone) return `.pin${el.classList.contains('pin-hz') ? '.pin-hz' : ':not(.pin-hz)'}[data-zone="${CSS.escape(el.dataset.zone)}"]`;
+  if (el.dataset.view) return `#viewTog [data-view="${CSS.escape(el.dataset.view)}"]`;
+  if (el.dataset.act && (el.dataset.ref || el.dataset.batch)) {
+    const own = el.dataset.ref ? `[data-ref="${CSS.escape(el.dataset.ref)}"]` : `[data-batch="${CSS.escape(el.dataset.batch)}"]`;
+    return `[data-act="${CSS.escape(el.dataset.act)}"]${own}[data-decision="${CSS.escape(el.dataset.decision ?? '')}"]`;
+  }
+  return null;
 }
 // After an action the page re-renders; put focus back where the user was
 // working instead of dropping it to the top of the page.
@@ -344,7 +362,7 @@ function renderSetup() {
       <form class="su-row" data-form="use">
         <span class="su-l">Or use</span>
         <select name="id" aria-label="Existing service project"${off}>${UI.projects == null ? '<option value="">Loading projects</option>'
-          : UI.projects.length ? UI.projects.map((x) => `<option value="${esc(x.id)}"${p && p.id === x.id ? ' selected' : ''}>${esc(x.name)} (${esc(x.key)})</option>`).join('')
+          : UI.projects.length ? UI.projects.map((x) => `<option value="${esc(x.id)}"${(draft.useId ?? p?.id) === x.id ? ' selected' : ''}>${esc(x.name)} (${esc(x.key)})</option>`).join('')
             : '<option value="">No service projects yet</option>'}</select>
         <button type="submit" class="btn"${UI.projects?.length && !busy ? '' : ' disabled'}>Use project</button>
       </form>
@@ -994,8 +1012,8 @@ document.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-act]');
   if (btn && btn.tagName !== 'SELECT') {
     const a = btn.dataset.act;
-    if (a === 'decide') return act(btn, 'decide', { ref: btn.dataset.ref, decision: btn.dataset.decision }, { say: (r) => (r.done ? doneText(r.done, false) : null) });
-    if (a === 'batch') return act(btn, 'decideBatch', { batchId: btn.dataset.batch, decision: btn.dataset.decision }, { say: (r) => (r.done ? doneText(r.done, true) : null) });
+    if (a === 'decide') return act(btn, 'decide', { ref: btn.dataset.ref, decision: btn.dataset.decision, gen: SEEN.gen }, { say: (r) => (r.done ? doneText(r.done, false) : null) });
+    if (a === 'batch') return act(btn, 'decideBatch', { batchId: btn.dataset.batch, decision: btn.dataset.decision, gen: SEEN.gen }, { say: (r) => (r.done ? doneText(r.done, true) : null) });
     if (a === 'view') return setView(btn.dataset.view);
     if (a === 'dismiss') { UI.error = null; return renderError(); }
     if (a === 'retry') { UI.error = null; renderError(); return boot(); }
@@ -1017,6 +1035,14 @@ document.addEventListener('click', (e) => {
   const t = e.target.closest('[data-zone]');
   if (t) select(t.dataset.zone, { reveal: !!t.dataset.reveal });
   return undefined;
+});
+// Keep what is typed or picked in the set-up forms; any redraw of the page
+// (an action, the minute refresh) builds them again from this.
+document.addEventListener('input', (e) => {
+  const form = e.target.closest?.('#setup form[data-form]');
+  if (!form) return;
+  const data = Object.fromEntries(new FormData(form));
+  UI.setupDraft = { ...UI.setupDraft, ...(form.dataset.form === 'create' ? { name: data.name, key: data.key } : { useId: data.id }) };
 });
 document.addEventListener('change', async (e) => {
   const sel = e.target.closest('select[data-act="linkMe"]');
@@ -1049,9 +1075,12 @@ new ResizeObserver(() => Pins.layout()).observe($('#stage'));
 
 // Keep due times and new reports current without a reload, but never while
 // someone is in the middle of something on the page.
+// Typing in a field or reading an open details box counts; a pin or button
+// that kept focus after a click does not, or the page would stop updating.
 function quiet() {
   const a = document.activeElement;
-  return !document.hidden && !UI.busy && (!a || a === document.body) && !document.querySelector('details[open]');
+  const typing = a?.matches?.('input, select, textarea, [contenteditable="true"]');
+  return !document.hidden && !UI.busy && !typing && !document.querySelector('details[open]');
 }
 // Each minute: one tiny read to see whether anything changed; the whole floor
 // is read again only then, or every five minutes so due times stay right.

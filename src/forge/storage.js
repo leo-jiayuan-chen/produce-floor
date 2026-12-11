@@ -87,16 +87,28 @@ const LOCK_SECONDS = 60;
  * then gives up with a message the page or the agent can show. A lock older
  * than its ttl belongs to a call that died; expired keys can linger before
  * the store removes them, so such a lock is taken over rather than waited on.
+ * When the set fails and nothing is there, the holder has just let go: try
+ * again at once, but a set that keeps failing with no lock in the way is not
+ * about the lock, so that error is passed on instead of waited out.
  */
 export async function withLock(name, fn, { waitMs = 8000 } = {}) {
   const key = `pd:lock:${name}`;
   const until = Date.now() + waitMs;
+  let empty = 0;
   for (;;) {
     try {
       await kvs.set(key, Date.now(), { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: LOCK_SECONDS, unit: 'SECONDS' } });
       break;
     } catch (e) {
       const held = await kvs.get(key).catch(() => undefined);
+      if (held === undefined || held === null) {
+        // Deleting here could remove a lock someone else took a moment ago.
+        empty += 1;
+        if (empty >= 3) throw e;
+        await sleep(20);
+        continue;
+      }
+      empty = 0;
       const stale = typeof held !== 'number' || Date.now() - held > LOCK_SECONDS * 1000;
       if (stale) await kvs.delete(key).catch(() => {});
       if (Date.now() > until) throw new Error('Someone else is updating this right now; try again in a moment');

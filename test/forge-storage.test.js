@@ -27,6 +27,44 @@ test('a lock left behind by a call that died is taken over, not waited on', { ti
   assert.equal(await storage.withLock('z', async () => 'again', { waitMs: 50 }), 'again');
 });
 
+test('a set that fails with no lock in the way is passed on, not waited out as a busy report', { timeout: 5000 }, async () => {
+  fakes.reset();
+  const k = fakes.kvs.kvs;
+  const set = k.set;
+  k.set = async () => { throw new Error('Invalid key'); }; // e.g. a name KVS refuses
+  try {
+    const started = Date.now();
+    await assert.rejects(storage.withLock('bad', async () => 'x', { waitMs: 8000 }), /Invalid key/);
+    assert.ok(Date.now() - started < 1000, 'gave up at once');
+    assert.ok(fakes.kvs.calls.filter((c) => c.op === 'get').length <= 3);
+  } finally {
+    k.set = set;
+  }
+});
+
+test('a lock let go just before it is looked at is tried again, never deleted from under the next holder', { timeout: 5000 }, async () => {
+  fakes.reset();
+  const k = fakes.kvs.kvs;
+  const { get, set } = k;
+  let first = true;
+  k.set = async (key, value, options) => {
+    if (first) { first = false; throw new Error(`${key} already exists`); }
+    return set(key, value, options);
+  };
+  // Between our failed set and our read, the holder lets go and someone else takes it.
+  k.get = async (key) => {
+    if (key === 'pd:lock:w' && !fakes.kvs.data.has(key)) { fakes.kvs.data.set(key, Date.now()); return undefined; }
+    return get(key);
+  };
+  try {
+    await assert.rejects(storage.withLock('w', async () => 'b', { waitMs: 50 }), /Someone else is updating this right now/);
+    assert.equal(typeof fakes.kvs.data.get('pd:lock:w'), 'number', "the other caller's lock is still there");
+  } finally {
+    k.get = get;
+    k.set = set;
+  }
+});
+
 test('a lock is held while the work runs, expires on its own, and is let go after, also on failure', T, async () => {
   fakes.reset();
   const out = await storage.withLock('y', async () => {

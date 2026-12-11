@@ -23,7 +23,8 @@ async function floorFor(accountId) {
   const floor = floorView(state, { now, config });
   // What people wrote on the requests is only for those who can see the project.
   if (config.projectId && !(await canBrowse(config.projectId))) floor.items = floor.items.map(({ note, ...rest }) => rest);
-  return { floor, me: { staffId: linked ? linked[0] : null }, rev: state.rev };
+  // Which demo store the page is showing: its ids are given again when it is reloaded.
+  return { floor, me: { staffId: linked ? linked[0] : null }, rev: state.rev, gen: state.meta?.gen ?? null };
 }
 
 async function canBrowse(projectId) {
@@ -40,8 +41,9 @@ const safe = (name, fn) => async (req) => {
   try {
     return await fn(req.payload ?? {}, req.context ?? {});
   } catch (e) {
-    console.warn(`${name} failed: ${e.message}`);
-    return { error: e.message };
+    const message = (e instanceof Error ? e.message : String(e ?? '')) || `${name} failed`;
+    console.warn(`${name} failed: ${message}`);
+    return { error: message };
   }
 };
 
@@ -61,16 +63,16 @@ floor.define('getFloor', safe('getFloor', async (_p, ctx) => {
 // One small read: an open page asks this each minute and reloads only on a change.
 floor.define('floorRev', safe('floorRev', async () => ({ rev: await getRev() })));
 
-floor.define('decide', safe('decide', async ({ ref, decision }, ctx) => {
+floor.define('decide', safe('decide', async ({ ref, decision, gen }, ctx) => {
   if (!ref) return { error: 'No item given' };
-  const out = await applyReportDecision({ ref, decision, accountId: ctx.accountId, via: 'on the floor map' });
+  const out = await applyReportDecision({ ref, decision, gen, accountId: ctx.accountId, via: 'on the floor map' });
   const done = { ...doneView(out.state, out), ref, jira: out.sync?.error ?? null, closedInJira: Boolean(out.sync?.closedAs) };
   return { ...(await floorFor(ctx.accountId)), done };
 }));
 
-floor.define('decideBatch', safe('decideBatch', async ({ batchId, decision }, ctx) => {
+floor.define('decideBatch', safe('decideBatch', async ({ batchId, decision, gen }, ctx) => {
   if (!batchId) return { error: 'No batch given' };
-  const out = await applyBatchDecision({ batchId, decision, accountId: ctx.accountId });
+  const out = await applyBatchDecision({ batchId, decision, gen, accountId: ctx.accountId });
   return { ...(await floorFor(ctx.accountId)), done: { ...doneView(out.state, out), ref: batchId } };
 }));
 
