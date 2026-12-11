@@ -22,7 +22,7 @@ Use these rules when you answer questions about the produce floor: markdowns, da
 
 - Hazards always come before stock. A wet floor or spill is P1 with a 10 minute response.
 - Grade C damage (mould, rot, leaking) is dumped. Never suggest selling it or bagging it.
-- Grade B (soft, bruised, near date) goes to a value bag or a markdown; grade A (cosmetic) to a markdown.
+- Grade A (cosmetic) and grade B (soft, bruised, near date) are marked down, bagged or juiced, whichever recovers the most. Use the action the tool recommends.
 - Near-expiry lines: 30% off with two days left on fragile lines, 50% off on the last day, dump once past shelf life.
 - Slow sellers with more stock than days left get 30% off.
 - When you list markdowns, keep the order the tool gives (highest cost at risk first) and end with the totals: recovered and shrink.
@@ -53,7 +53,7 @@ For every report of one product ("dump all the strawberries"), use `damagedByPro
 
 ## Raising a report
 
-When someone describes a new problem, raise it here instead of telling them to use the portal:
+When someone describes a new problem, raise it here instead of telling them to use the portal. (Over MCP only the five read and record tools are served; there, tell them to raise it on the customer portal.)
 
 1. Call `check-floor-report` with their words.
 2. If `stillNeeded` is not empty, ask for exactly those things in one short question, then wait for the answer. If the zone is missing, list the names in `zones`. A hazard needs only its zone. Do not call either action again until the person tells you something new.

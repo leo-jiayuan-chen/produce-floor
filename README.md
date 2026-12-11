@@ -1,14 +1,21 @@
 # Produce Floor
 
-Produce Floor is a Forge app for Jira Service Management and Rovo, built for
-the produce department of a supermarket. Staff report damaged stock, empty
-shelves, wrong price tags and hazards on the customer portal. The app triages
-each request in Jira, puts it on a map of the floor, works out today's
-markdown list and keeps a running total of what the department is losing. A
-Rovo agent answers questions about the floor and raises and closes reports
-from chat.
+Produce Floor gives a supermarket produce team what a service desk gives IT:
+every damaged punnet, empty shelf, wrong price tag and wet floor goes to
+whoever is on shift, with a due time, the next step and, for stock, the money
+at risk.
+
+It is a Forge app for Jira Service Management and Rovo. Staff report problems
+on the customer portal. The app triages each request in Jira, puts it on a
+map of the floor, works out today's markdown list and keeps a running total of
+what the department is losing. A Rovo agent answers questions about the floor
+and raises and closes reports from chat.
 
 ## Fastest path
+
+Just looking? Steps 1 and 2 are enough. The demo store builds in a few
+seconds, and the floor map, markdown list, shrink report and shift handover
+work with no set-up. Steps 3 to 6 are for raising your own reports.
 
 1. Install the app from the link on the submission page.
 2. In Jira, open **Apps** in the left sidebar and choose **Produce Floor**. The
