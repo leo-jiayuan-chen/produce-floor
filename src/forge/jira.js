@@ -171,12 +171,16 @@ export async function linkDuplicate(key, originalKey) {
  * it takes up to three steps through in-progress statuses. Returns the Done
  * status name, or null if the workflow offers no way to it.
  */
+// Done-category ways out that say the work was not done. The app closes
+// requests whose work was done, so these are never picked.
+const NOT_DONE = /\b(cancel\w*|declin\w*|reject\w*|won'?t do|duplicate)\b/i;
+
 export async function closeIssue(key) {
   const visited = new Set();
   for (let step = 0; step < 3; step++) {
     const out = await call('List transitions', route`/rest/api/3/issue/${key}/transitions`);
     const list = out?.transitions ?? [];
-    const done = list.find((x) => x.to?.statusCategory?.key === 'done');
+    const done = list.find((x) => x.to?.statusCategory?.key === 'done' && !NOT_DONE.test(`${x.name ?? ''} ${x.to?.name ?? ''}`));
     const next = done ?? list.find((x) => x.to?.statusCategory?.key === 'indeterminate' && !visited.has(x.to?.name));
     if (!next) return null;
     visited.add(next.to?.name);

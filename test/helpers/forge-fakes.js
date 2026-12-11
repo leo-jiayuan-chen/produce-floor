@@ -257,6 +257,7 @@ function createJira() {
         const unknown = Object.keys(values).filter((k) => !type.fields.some((f) => f.fieldId === k));
         if (missing.length || unknown.length) return err(400, `bad fields: ${[...missing.map((f) => f.fieldId), ...unknown].join(', ')}`);
       }
+      if (/[\r\n]/.test(body.requestFieldValues?.summary ?? '')) return err(400, 'The summary is invalid because it contains newline characters.');
       const key = `PF-${100 + jira.issues.size + 1}`;
       const issue = jira.addIssue(key, { summary: body.requestFieldValues.summary, description: body.requestFieldValues.description });
       issue.raisedAs = as;

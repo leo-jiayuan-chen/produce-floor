@@ -262,3 +262,33 @@ test('a quantity in a unit the product is not sold in is asked again, not guesse
   assert.equal(priced.report.qty, undefined);
   assert.deepEqual(priced.missing, ['how much (quantity)']);
 });
+
+test('everyday ways of saying it: where stock came from, light marks, water on the floor, a label on damaged stock', () => {
+  const read = (said) => reportFromText(said, ctx).report;
+  assert.deepEqual(read('pulled 6 mouldy punnets of strawberries out of the berry chiller'),
+    { type: 'damaged', productId: 'strawberry', zoneId: 'z-berries', grade: 'C', qty: 6 });
+  assert.equal(read('took 4 soft avocados out of the display').type, 'damaged');
+  assert.equal(read('took 4 soft avocados off the shelf').grade, 'B', 'off the shelf is not gone off');
+  assert.equal(read('strawberries gone off, 3 punnets').grade, 'C');
+  assert.equal(read('4 kg gala apples, light bruising').grade, 'A');
+  assert.equal(read('4 kg gala apples, bruising').grade, 'B');
+  assert.equal(read('6 punnets of strawberries mouldy, best before on the label is today').type, 'damaged');
+  assert.equal(read('Label for the wrong product on cos').type, 'price');
+  for (const said of ['the chiller in herbs is leaking, floor is wet', 'water leaking from the salad multideck onto the floor']) {
+    assert.deepEqual(read(said), { type: 'hazard', zoneId: 'z-herbs', kind: 'wet_floor' }, said);
+  }
+  assert.equal(read('Blueberries leaking, 4 punnets').type, 'damaged', 'no floor: still damage');
+  assert.equal(read('out of avocados').type, 'gap');
+});
+
+test('halves, times of day and thousands are read as people mean them', () => {
+  const read = (said) => reportFromText(said, ctx);
+  assert.equal(read('1/2 kg bananas bruised').report.qty, 0.5);
+  assert.equal(read('1 1/2 kg bananas bruised').report.qty, 1.5);
+  assert.equal(read('at 9am, strawberries mouldy, 6 of them').report.qty, 6);
+  assert.equal(read('found at 14:30: strawberries mouldy, 6 punnets').report.qty, 6);
+  const big = read('1,500 kg bananas bruised');
+  assert.equal(big.report.qty, 1500);
+  assert.match(big.missing.join(), /over the 200 kg/);
+  assert.deepEqual(read('1/2 punnet strawberries mouldy').missing, ['how many (a whole number)']);
+});

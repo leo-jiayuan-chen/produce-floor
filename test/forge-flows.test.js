@@ -400,6 +400,13 @@ test('a workflow with no direct way to Done is closed in steps; one with no way 
   assert.equal(out.sync.closedAs, 'Done');
   assert.equal(issue.fields.status.name, 'Done');
 
+  // A Cancel listed before Resolve is not taken: the work was done.
+  await raised('PF-22', HAZARD);
+  issueOf('PF-22').transitions.unshift({ id: '41', name: 'Cancel request', to: { name: 'Canceled', statusCategory: { key: 'done' } } });
+  const resolved = await applyReportDecision({ ref: 'PF-22' });
+  assert.equal(resolved.sync.closedAs, 'Resolved');
+  assert.deepEqual(issueOf('PF-22').transitioned, ['Resolved']);
+
   await raised('PF-21', HAZARD);
   fakes.jira.override = ({ method, url }) => (url.pathname === '/rest/api/3/issue/PF-21/transitions' && method === 'GET' ? { status: 200, body: { transitions: [] } } : null);
   const stuck = await applyReportDecision({ ref: 'PF-21' });

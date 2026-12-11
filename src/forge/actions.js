@@ -182,7 +182,9 @@ export async function reportIssueAction(payload) {
       ({ id: requestTypeId, fields } = type);
       await setConfig({ requestTypeId, requestTypeFields: fields ?? null });
     }
-    const summary = what.length > 200 ? `${what.slice(0, 197)}...` : what;
+    // Jira refuses a summary with a line break in it; the agent may send one.
+    const line = what.replace(/\s+/g, ' ').trim();
+    const summary = line.length > 200 ? `${line.slice(0, 197)}...` : line;
     // A type without a description field refuses one.
     const description = Array.isArray(fields) && !fields.includes('description') ? undefined : what;
     const created = await createRequest({ serviceDeskId, requestTypeId, summary, description });

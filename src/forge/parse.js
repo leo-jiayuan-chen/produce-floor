@@ -46,20 +46,28 @@ export function reportFromPanel(value, ctx) {
   return { report: prune(report), missing: missingFields(report, ctx) };
 }
 
-// Checked in this order: a clear hazard first, then price, gap and damage,
-// and a loose wet or leaking last so "leaking punnets" stays damage.
+// Checked in this order: a clear hazard first (water reaching the floor is
+// one, whatever is leaking), then price, gap and damage, and a loose wet or
+// leaking last so "leaking punnets" stays damage. A tag or label alone is a
+// price problem only when nothing is said to be damaged ("mouldy, best before
+// on the label is today" is damage). "Out of the chiller" says where stock was
+// taken from, not that the shelf is empty.
+const DAMAGE = /\b(damaged?|bruised?|bruising|mould|mouldy|mold|moldy|rot|rotten|rotting|soft|wilted|wilting|slimy|squashed|crushed|split|leaking|leaky|gone off|went off)\b/;
 const TYPE_WORDS = [
-  ['hazard', /\b(spill|spilt|spilled|slip|slippery|puddle|broken crate|broken glass|glass|hazard|trip hazard)\b/],
-  ['price', /\b(price|priced|pricing|tag|tags|label|labels|ticket|ticketed|scans?|scanned|scanning|overcharged)\b/],
-  ['gap', /\b(gap|gaps|empty|out of stock|no stock|sold out|run out|ran out|none left|nothing left|no more|all gone|facings?)\b|\bout of (?!date\b)[a-z]/],
-  ['damaged', /\b(damaged?|bruised?|bruising|mould|mouldy|mold|moldy|rot|rotten|rotting|soft|wilted|wilting|slimy|squashed|crushed|split|leaking|leaky)\b/],
+  ['hazard', /\b(spill|spilt|spilled|slip|slippery|puddle|broken crate|broken glass|glass|hazard|trip hazard|wet floor|floor is wet|floor's wet)\b|\b(water|leak\w*|drip\w*)\b[^.;]*\bfloor\b/],
+  ['price', { test: (t) => /\b(price|priced|pricing|scans?|scanned|scanning|overcharged)\b/.test(t) || (/\b(tag|tags|label|labels|ticket|ticketed)\b/.test(t) && !DAMAGE.test(t)) }],
+  ['gap', /\b(gap|gaps|empty|out of stock|no stock|sold out|run out|ran out|none left|nothing left|no more|all gone|facings?)\b|\bout of (?!(date|the|a|an|this|that|these|those|its|our|my|your|their)\b)[a-z]/],
+  ['damaged', DAMAGE],
   ['hazard', /\b(wet|leak|drip|dripping|water on the floor)\b/],
 ];
 
+// "Off" alone is where it was taken from ("off the shelf"); gone off is C.
+// Light bruising is A, though bruising on its own is B.
 const GRADE_WORDS = [
-  ['C', /\b(mould|mouldy|mold|moldy|rot|rotten|rotting|slimy|leaking|off|unsellable)\b/],
+  ['C', /\b(mould|mouldy|mold|moldy|rot|rotten|rotting|slimy|leaking|unsellable|(gone|went|going|goes|smells?|smelling|turned) off)\b/],
+  ['A', /\b(light|minor|slight)(ly)? (bruis\w*|marks?|marked|scuff\w*|blemish\w*)\b/],
   ['B', /\b(soft|wilted|wilting|bruised|bruising|split|marked|near date|tired)\b/],
-  ['A', /\b(cosmetic|scuffed|minor|light bruising|slight)\b/],
+  ['A', /\b(cosmetic|scuffed|minor|slight)\b/],
 ];
 
 const singular = (w) => w.replace(/(ies)$/, 'y').replace(/(oes)$/, 'o').replace(/([^s])s$/, '$1');
@@ -119,8 +127,14 @@ const COUNT_WORDS = /^(each|ea|x|pcs|pieces|bunch|bunches|punnets?|bags?|packs?)
  * @returns {{qty?: number, said?: string}}
  */
 function readQty(t, unit) {
-  // Pack sizes in product names ("250 g") are not quantities; nor are bay or aisle numbers.
-  const clean = t.replace(/\b\d+\s*g\b/g, ' ').replace(/\b(bays?|aisle|row|multideck)\s+\d+/g, ' ');
+  // Pack sizes in product names ("250 g") are not quantities; nor are bay or
+  // aisle numbers, or times of day. "1,500" is one number, "1/2" a half.
+  const clean = t
+    .replace(/\b\d+\s*g\b/g, ' ')
+    .replace(/\b(bays?|aisle|row|multideck)\s+\d+/g, ' ')
+    .replace(/\b\d{1,2}(:\d\d)?\s*(am|pm)\b|\b\d{1,2}:\d\d\b/g, ' ')
+    .replace(/\b(\d{1,3}),(\d{3})\b/g, '$1$2')
+    .replace(/\b(?:(\d+)\s+)?(\d+)\/(\d+)\b/g, (_, whole, a, b) => (Number(b) ? ` ${Number(whole ?? 0) + Number(a) / Number(b)} ` : ' '));
   let first;
   let said;
   for (const m of clean.matchAll(/(?<![a-z0-9.,])(\d+(?:[.,]\d+)?)\s*([a-z]+)?/g)) {

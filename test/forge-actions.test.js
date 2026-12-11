@@ -109,6 +109,14 @@ test('a problem told to Rovo is raised on the portal as that person and triaged 
   assert.equal((await storage.getConfig()).requestTypeId, '5');
 });
 
+test('what Rovo passes on over several lines becomes a one-line summary', T, async () => {
+  fakes.reset();
+  await storage.setConfig({ projectId: '10000', serviceDeskId: '7' });
+  const out = await actions.reportIssueAction({ what: '6 punnets of strawberries\ngone mouldy in the berry chiller' });
+  assert.equal(out.raised, true, out.error);
+  assert.equal(fakes.jira.issues.get(out.ticket).fields.summary, '6 punnets of strawberries gone mouldy in the berry chiller');
+});
+
 test('Rovo raises reports under the request type set-up kept, without a description it does not show', T, async () => {
   fakes.reset();
   fakes.jira.requestTypes = [
