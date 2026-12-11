@@ -21,15 +21,36 @@ async function floorFor(accountId) {
   const config = state.config ?? {};
   const linked = Object.entries(config.staffAccounts ?? {}).find(([, acc]) => acc && acc === accountId);
   const floor = floorView(state, { now, config });
-  // What people wrote on the requests is only for those who can see the project.
-  if (config.projectId && !(await canBrowse(config.projectId))) floor.items = floor.items.map(({ note, ...rest }) => rest);
+  floor.items = await withoutHiddenNotes(floor.items, config);
   // Which demo store the page is showing: its ids are given again when it is reloaded.
   return { floor, me: { staffId: linked ? linked[0] : null }, rev: state.rev, gen: state.meta?.gen ?? null };
 }
 
-async function canBrowse(projectId) {
+/**
+ * What people wrote on a request is only for those who can see the project it
+ * was raised in. A request from a project the floor has since moved away from
+ * is checked against its own project; the rest against the connected one.
+ */
+async function withoutHiddenNotes(items, config) {
+  const projectOf = (i) => (i.issueKey ? String(i.issueKey).split('-')[0].toUpperCase() : null);
+  const current = config.projectKey ? String(config.projectKey).toUpperCase() : null;
+  const others = [...new Set(items.filter((i) => i.note).map(projectOf).filter((k) => k && k !== current))];
+  const [own, ...seen] = await Promise.all([
+    config.projectId ? canBrowse({ projectId: config.projectId }) : true,
+    ...others.map((k) => canBrowse({ projectKey: k })),
+  ]);
+  const allowed = new Map(others.map((k, n) => [k, seen[n]]));
+  return items.map((i) => {
+    const k = projectOf(i);
+    if (k && k !== current ? allowed.get(k) : own) return i;
+    const { note, ...rest } = i;
+    return rest;
+  });
+}
+
+async function canBrowse(project) {
   try {
-    return (await myPermissions({ projectId, permissions: ['BROWSE_PROJECTS'] })).BROWSE_PROJECTS;
+    return (await myPermissions({ ...project, permissions: ['BROWSE_PROJECTS'] })).BROWSE_PROJECTS;
   } catch (e) {
     console.warn(`Browse check skipped: ${e.message}`);
     return false;

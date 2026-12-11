@@ -31,6 +31,20 @@ test('what people wrote on requests only goes to those who can browse the projec
   assert.ok(out.floor.items.every((i) => !('note' in i)));
 });
 
+test('a note on a request from a project the floor moved away from follows that project', T, async () => {
+  fakes.reset();
+  await storage.setConfig({ projectId: '10000', projectKey: 'JW' });
+  const sample = (await storage.loadState()).reports.find((r) => r.note && r.status === 'open');
+  await storage.saveReport({ ...sample, id: 'PF-9', issueKey: 'PF-9', source: 'jira', note: 'Customer Jane complained' });
+  const noteOf = (out, key) => out.floor.items.find((i) => i.key === key)?.note;
+  assert.equal(noteOf(await call(floorHandler, 'getFloor'), 'PF-9'), 'Customer Jane complained');
+  fakes.jira.noBrowse.add('PF');
+  const out = await call(floorHandler, 'getFloor');
+  assert.ok(out.floor.items.some((i) => i.key === 'PF-9'), 'still on the floor');
+  assert.equal(noteOf(out, 'PF-9'), undefined);
+  assert.ok(out.floor.items.some((i) => i.note && !i.issueKey), 'the rest follow the connected project');
+});
+
 test('only an admin of a project can connect it; its portal is found on a later page', T, async () => {
   fakes.reset();
   fakes.jira.projects = [{ id: '10000', key: 'PF', name: 'Produce Floor' }];

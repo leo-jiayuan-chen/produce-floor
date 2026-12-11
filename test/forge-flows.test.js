@@ -133,6 +133,44 @@ test('a request missing details asks the reporter once, in public, and reads eve
   }
 });
 
+test('a created event that comes again after the app asked for details neither asks again nor forgets the replies', T, async () => {
+  await setUp();
+  const restore = fastTimers();
+  try {
+    fakes.jira.addIssue('PF-40', { summary: 'Something looks off here' });
+    await created('PF-40');
+    const issue = issueOf('PF-40');
+    issue.comments.push({ id: 'r1', body: adf('Strawberries') });
+    await commented('PF-40', 'r1');
+    await created('PF-40'); // Jira sends the event again
+    assert.equal(issue.comments.length, 2, 'one question, one reply');
+    issue.comments.push({ id: 'r2', body: adf('6 punnets gone mouldy') });
+    await commented('PF-40', 'r2');
+    const report = await storage.getReport('PF-40');
+    assert.equal(report?.productId, 'strawberry');
+    assert.equal(report.qty, 6);
+  } finally {
+    restore();
+  }
+});
+
+test('after the floor moves to another project, its old requests still follow Jira, and new ones are not repeats of them', T, async () => {
+  await setUp();
+  await raised('PF-41', MOULDY);
+  await storage.setConfig({ projectId: '20000', projectKey: 'JW' });
+  fakes.jira.addIssue('JW-1', { projectId: '20000', properties: { [PANEL]: { pd: 1, ...MOULDY } } });
+  await created('JW-1', '20000');
+  const jw = await storage.getReport('JW-1');
+  assert.ok(jw, 'the new project is read');
+  assert.equal(jw.duplicateOf, null, 'its stock gets booked on its own');
+  // Closing the old request in Jira takes it off the floor.
+  fakes.jira.setStatus('PF-41', 'Closed', 'done', "Won't Do");
+  await event('avi:jira:updated:issue', 'PF-41', { changelog: { items: [{ field: 'status' }] } });
+  const old = await storage.getReport('PF-41');
+  assert.equal(old.status, 'done');
+  assert.equal(old.decision, 'cancelled');
+});
+
 test('a comment on a request the app never asked about does not triage it', T, async () => {
   await setUp();
   fakes.jira.addIssue('PF-3', { summary: '6 punnets of strawberries mouldy' });

@@ -4,6 +4,8 @@
 import { isUnresolved, triage } from '../domain/triage.js';
 import { toIso } from '../domain/time.js';
 
+const projectOf = (issueKey) => (issueKey ? String(issueKey).split('-')[0].toUpperCase() : null);
+
 /**
  * @param {{id: string, createdAt: string|Date, fields: object, extra?: object, triageAt?: string|Date}} input
  *   triageAt: when it is triaged, if later than createdAt (details that came in a reply hours later).
@@ -14,7 +16,11 @@ import { toIso } from '../domain/time.js';
 export function intakeReport({ id, createdAt, fields, extra = {}, triageAt }, state, alsoOpen = []) {
   const at = toIso(createdAt);
   const input = { id, ...fields, createdAt: at };
-  const openReports = [...state.reports.filter((r) => r.id !== id && isUnresolved(r)), ...alsoOpen];
+  // A request is not a repeat of one in another Jira project (the floor was
+  // moved to a new project): nothing would ever book it.
+  const project = projectOf(extra.issueKey);
+  const sameProject = (r) => !project || !r.issueKey || projectOf(r.issueKey) === project;
+  const openReports = [...state.reports.filter((r) => r.id !== id && isUnresolved(r) && sameProject(r)), ...alsoOpen];
   const result = triage(input, { ...state, openReports, now: triageAt ? toIso(triageAt) : at });
   return {
     ...input,

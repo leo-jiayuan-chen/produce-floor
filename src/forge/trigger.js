@@ -23,8 +23,12 @@ const inProject = (config, issue) =>
   Boolean(config.projectId) && String(issue?.fields?.project?.id ?? '') === String(config.projectId);
 
 export async function onIssueEvent(event) {
-  const config = await getConfig();
   if (event.eventType === 'avi:jira:deleted:issue') return onDeleted(event);
+  // A request the app already tracks follows Jira wherever it is, also after
+  // the floor moves to another project: closed there, it leaves the floor.
+  // New requests and replies come only from the connected project.
+  if (event.eventType === 'avi:jira:updated:issue') return onUpdated(event);
+  const config = await getConfig();
   if (!inProject(config, event.issue)) return;
   if (event.eventType === 'avi:jira:created:issue') return onCreated(event, config);
   if (event.eventType === 'avi:jira:commented:issue') return onCommented(event, config);
@@ -51,6 +55,9 @@ async function onCreated(event, config) {
       await writeTriage(key, existing, await loadState(), config);
       return;
     }
+    // Already asked for details: the replies are being gathered, and starting
+    // over would ask again and forget them.
+    if ((await getIssueProperty(key, TRIAGE_PROPERTY))?.status === 'needs_info') return;
     await triageIssue(key, config, { panel: await panelValue(key) });
   });
 }

@@ -43,11 +43,13 @@ export function getComment(key, id) {
  * Which of `permissions` the signed-in user has on a project or an issue.
  * @returns {Promise<Record<string, boolean>>}
  */
-export async function myPermissions({ projectId, issueKey, permissions }) {
+export async function myPermissions({ projectId, projectKey, issueKey, permissions }) {
   const list = permissions.join(',');
   const path = issueKey
     ? route`/rest/api/3/mypermissions?issueKey=${issueKey}&permissions=${list}`
-    : route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=${list}`;
+    : projectKey
+      ? route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=${list}`
+      : route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=${list}`;
   const out = await call('Check permissions', path, { as: 'user' });
   return Object.fromEntries(permissions.map((p) => [p, Boolean(out?.permissions?.[p]?.havePermission)]));
 }

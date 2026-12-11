@@ -61,6 +61,7 @@ function createJira() {
     permissionStatus: null,
     /** When true, asUser() throws, as it does with no user in the call. */
     noUser: false,
+    noBrowse: new Set(),
     /** Priority must be set with overrideScreenSecurity. */
     priorityOffScreen: false,
     /** The issue type has no Labels field: adding labels is refused with a 400. */
@@ -204,10 +205,13 @@ function createJira() {
     }
     if (p === '/rest/api/3/mypermissions') {
       const known = (v) => v && v !== 'undefined' && v !== 'null';
-      if (!known(q.get('issueKey')) && !/^\d+$/.test(q.get('projectId') ?? '')) return err(400, 'issueKey or a numeric projectId needed');
+      if (!known(q.get('issueKey')) && !known(q.get('projectKey')) && !/^\d+$/.test(q.get('projectId') ?? '')) return err(400, 'issueKey, projectKey or a numeric projectId needed');
       if (as === 'user' && jira.permissionStatus) return err(jira.permissionStatus);
       const wanted = (q.get('permissions') ?? '').split(',');
-      const permissions = Object.fromEntries(wanted.map((k) => [k, { key: k, havePermission: as === 'app' || jira.userPermissions.has(k) }]));
+      // Browsing can be refused for single projects (by key, or the key in an issue key).
+      const project = q.get('projectKey') ?? (q.get('issueKey') ?? '').split('-')[0];
+      const held = (k) => jira.userPermissions.has(k) && !(k === 'BROWSE_PROJECTS' && jira.noBrowse.has(project));
+      const permissions = Object.fromEntries(wanted.map((k) => [k, { key: k, havePermission: as === 'app' || held(k) }]));
       return ok({ permissions });
     }
     if (p === '/rest/api/3/project/search') {
@@ -326,6 +330,7 @@ export function installForgeFakes() {
       store.calls.length = 0;
       for (const [k, v] of Object.entries(freshJira)) if (typeof v !== 'function') jira[k] = k === 'issues' ? new Map() : clone(v) ?? v;
       jira.userPermissions = new Set(freshJira.userPermissions);
+      jira.noBrowse = new Set();
       jira.closedAccounts = new Set();
       jira.reported = [];
       jira.requests = [];
