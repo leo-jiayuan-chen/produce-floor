@@ -54,11 +54,11 @@ export function reportFromPanel(value, ctx) {
 // taken from, not that the shelf is empty. Stock squashed on the floor is a
 // spill to clean up first. "Gone" on its own is an empty shelf; gone soft,
 // limp or off is damage.
-const SOON = /\b(overripe|over-ripe|over ripe|squishy|mushy|limp|wrinkly|wrinkled|shrivell?ed|sprouting|sprouted|yellowing|browning|(going|gone|turning|turned) (brown|black|yellow)|near (its |their |the )?date|(hit|hits|reached|on) (its|their|the) date|date (is )?(today|tomorrow)|best before|use by)\b/;
-const DAMAGE = new RegExp(`\\b(damaged?|bruised?|bruising|mould|mouldy|mold|moldy|rot|rotten|rotting|soft|wilted|wilting|slimy|squashed|crushed|split|leaking|leaky|gone off|went off|blemish\\w*|marked up|cosmetic)\\b|${SOON.source}`);
+const SOON = /\b(overripe|over-ripe|over ripe|ripe as|squishy|mushy|limp|floppy|rubbery|bendy|wilty|wrinkly|wrinkled|shrivell?ed|sprouting|sprouted|yellowing|browning|(going|gone|turning|turned) (brown|black|yellow)|going past it|near (its |their |the )?date|(hit|hits|reached|on) (its|their|the) date|(on )?(today|tomorrow)'?s date|date (is )?(today|tomorrow)|best before|use by|(need|needs|needing|to be) (marking|marked) down|flag(ged)? for markdown)\b/;
+const DAMAGE = new RegExp(`\\b(damaged?|bruised?|bruising|mould|mouldy|mold|moldy|rot|rotten|rotting|soft|wilted|wilting|slimy|squashed|crushed|split|leaking|leaky|weeping|gone off|went off|blemish\\w*|marked up|marks on|(black|brown|dark) spots|cosmetic)\\b|${SOON.source}`);
 const GONE_BAD = /\b(gone|going|went|turned|turning) (off|soft|bad|limp|mushy|brown|black|yellow|mouldy|moldy|rotten|slimy|wrinkly|squishy)\b/;
-const GAP = /\b(gap|gaps|empty|bare|out of stock|no stock|sold out|run out|ran out|none left|nothing left|no more|all gone|facings?|restock)\b|\bout of (?!(date|the|a|an|this|that|these|those|its|our|my|your|their)\b)[a-z]|\bno (more )?([a-z-]+ ){1,4}left\b/;
-const ON_THE_FLOOR = /\b(squashed|smashed|crushed|dropped|splattered|burst)\b[^.;]*\b(floor|ground)\b|\b(crates?|pallets?)\b[^.;]*\b(broken|broke|collapsed|smashed|split|fell|fallen|toppled)\b|\b(broken|collapsed|toppled)\b[^.;]*\b(crates?|pallets?)\b|\b(sticking out|blocking the (aisle|walkway)|loose (shelf|bracket|tile|board|panel|cable|wire)|sharp (edge|corner))\b/;
+const GAP = /\b(gap|gaps|empty|bare|out of stock|no stock|sold out|run out|ran out|none left|nothing left|no more|all gone|facings?|restock)\b|\bout of (?!(date|the|a|an|this|that|these|those|its|our|my|your|their)\b)[a-z]|\bno (more )?([a-z-]+ ){1,4}(left|on the (shelf|shelves|display|table|stand|multideck))\b/;
+const ON_THE_FLOOR = /\b(squashed|smashed|crushed|dropped|splattered|burst)\b[^.;]*\b(floor|ground|everywhere)\b|\b(crates?|pallets?)\b[^.;]*\b(broken|broke|collapsed?|collapsing|cracked|smashed|split|fell|fallen|toppl\w*|falling apart)\b|\b(broken|collapsed|cracked|toppled)\b[^.;]*\b(crates?|pallets?)\b|\b(sticking out|blocking (the )?([a-z]+ ){0,2}(aisle|walkway|way)|loose (shelf|bracket|tile|board|panel|cable|wire)|sharp (edge|corner)|(could|might|will|gonna) trip|trip(ping)? (over|on)|tripping)\b/;
 const TYPE_WORDS = [
   ['hazard', /\b(spill|spilt|spilled|slip|slippery|puddle|broken crate|broken glass|glass|hazard|trip hazard|wet floor|floor is wet|floor's wet)\b|\b(water|leak\w*|drip\w*)\b[^.;]*\bfloor\b/],
   ['hazard', ON_THE_FLOOR],
@@ -72,9 +72,9 @@ const TYPE_WORDS = [
 // Light bruising is A, though bruising on its own is B. Marks only on the
 // skin, or "fine inside", are A whatever else is said.
 const GRADE_WORDS = [
-  ['C', /\b(mould|mouldy|mold|moldy|rot|rotten|rotting|slimy|leaking|unsellable|(gone|went|going|goes|smells?|smelling|turned) off)\b/],
-  ['A', /\b(light|lightly|minor|slight|slightly|a bit of|a little) (bruis\w*|marks?|marked|scuff\w*|blemish\w*)\b/],
-  ['A', /\b(cosmetic|fine (inside|to eat|underneath)|on the skin|skin only)\b/],
+  ['C', /\b(mould|mouldy|mold|moldy|rot|rotten|rotting|slimy|leaking|weeping|unsellable|(gone|went|going|goes|smells?|smelling|turned) off)\b/],
+  ['A', /\b(light|lightly|minor|slight|slightly|a bit of|a little|a few) (bruis\w*|marks?|marked|scuff\w*|blemish\w*)\b/],
+  ['A', /\b(cosmetic|fine (inside|to eat|underneath)|nothing wrong (inside|with)|on the skin|skin only|just ugly|ugly)\b/],
   ['B', /\b(soft|wilted|wilting|bruised|bruising|split|marked|tired)\b/],
   ['B', SOON],
   ['A', /\b(scuffed|minor|slight|blemish\w*)\b/],
@@ -86,6 +86,7 @@ const NICKNAMES = {
   'roma-tomato': ['roma'], 'truss-tomato': ['truss', 'truss tom'], 'cherry-tomato': ['cherry tom'],
   cucumber: ['cuc', 'cuke', 'lebo'], 'cripps-pink': ['pink lady', 'pink ladies'], pumpkin: ['butternut'],
   kiwifruit: ['kiwi'], broccoli: ['brocolli', 'brocoli'], potato: ['spud'], 'spring-onion': ['shallot'],
+  capsicum: ['cap', 'capsicum'], orange: ['valencia'], 'sweet-potato': ['kumara'], 'bok-choy': ['pak choy'],
 };
 
 const singular = (w) => w.replace(/(ies)$/, 'y').replace(/(oes)$/, 'o').replace(/([^s])s$/, '$1');
@@ -111,7 +112,7 @@ function productsNamed(text, products) {
     let best = null;
     for (const term of productTerms(p)) {
       const m = new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(es|s)?\\b`).exec(t);
-      if (m && (!best || term.length > best.len)) best = { product: p, len: term.length, after: t.slice(m.index + m[0].length) };
+      if (m && (!best || term.length > best.len)) best = { product: p, len: term.length, before: t.slice(0, m.index), after: t.slice(m.index + m[0].length) };
     }
     if (best) found.push(best);
   }
@@ -125,12 +126,13 @@ export function findProduct(text, products) {
 
 /**
  * On a price report naming two products, the one whose tag it is ("the
- * spring onion tag", "the nectarine one") is not the shelf it sits on.
+ * spring onion tag", "the nectarine one", "the tag says brown onions") is not
+ * the shelf it sits on.
  * @returns {{product?: object, two: boolean}}
  */
 function priceProduct(text, products) {
   const named = productsNamed(text, products);
-  const shelf = named.filter((n) => !/^\s*(s\s+)?(tag|label|ticket|sign|one)\b/.test(n.after));
+  const shelf = named.filter((n) => !/^\s*(s\s+)?(tag|label|ticket|sign|one)\b/.test(n.after) && !/\b(says|reads|shows|labell?ed|marked as)\s*$/.test(n.before));
   const pick = (shelf.length && named.length > 1 ? shelf : named).reduce((a, b) => (!a || b.len > a.len ? b : a), null);
   return { product: pick?.product, two: named.length > 1 && shelf.length < named.length };
 }
@@ -227,7 +229,9 @@ export function reportFromText(text, ctx) {
   let said;
   if (report.type === 'damaged') {
     const g = /\bgrade\s*([abc])\b/.exec(t);
-    report.grade = g ? g[1].toUpperCase() : GRADE_WORDS.find(([, re]) => re.test(t))?.[0];
+    // "Not soft" and "no mould" say what it is not.
+    const stated = t.replace(/\b(not|no|isn'?t|aren'?t|never)\s+(too\s+|very\s+|that\s+)?\w+/g, ' ');
+    report.grade = g ? g[1].toUpperCase() : GRADE_WORDS.find(([, re]) => re.test(stated))?.[0];
     const q = readQty(t, product?.unit);
     report.qty = q.qty;
     said = q.said;

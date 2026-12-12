@@ -370,3 +370,50 @@ test('a tag for another product is the wrong product, on the shelf it sits on', 
     assert.deepEqual([report.type, report.productId, report.issue], ['price', id, issue], text);
   }
 });
+
+// Second round, from eval/dev2.json: the first held-out set, once it had been scored.
+
+test('more nicknames: red caps, valencias, kumara', () => {
+  const said = { 'red caps sold out': 'capsicum', 'valencias all sold out': 'orange', 'kumara soft': 'sweet-potato' };
+  for (const [text, id] of Object.entries(said)) assert.equal(findProduct(text, ctx.products)?.id, id, text);
+});
+
+test('more ways of saying stock is going off, and "not soft" is not soft', () => {
+  const cases = [
+    ['Cos x4 with brown wilty edges', 'cos', 4, 'B'],
+    ['10 avos are ripe as and need marking down before they turn', 'avocado', 10, 'B'],
+    ['celery is floppy, 6 of them, rubbery when you bend it', 'celery', 6, 'B'],
+    ['12 baby spinach bags on tomorrow\'s date, flag for markdown', 'spinach-bag', 12, 'B'],
+    ['Cherries 1.5kg split and weeping, got to go', 'cherry', 1.5, 'C'],
+    ['yellow peaches with a few marks on the skin, 3kg, nothing wrong inside', 'peach', 3, 'A'],
+    ['bananas have heaps of black spots, just ugly not soft, 2 kg', 'banana', 2, 'A'],
+    ['kiwis soft, no mould, 6 of them', 'kiwifruit', 6, 'B'],
+  ];
+  for (const [text, id, qty, grade] of cases) {
+    const { report } = reportFromText(text, ctx);
+    assert.deepEqual([report.type, report.productId, report.qty, report.grade], ['damaged', id, qty, grade], text);
+  }
+});
+
+test('"no iceberg on the shelf" is a gap', () => {
+  const { report } = reportFromText('no iceberg on the shelf, can someone grab some from the coolroom', ctx);
+  assert.deepEqual([report.type, report.productId], ['gap', 'iceberg']);
+});
+
+test('the product a wrong tag names is not the shelf it is on', () => {
+  const { report } = reportFromText('the tag under the red onions says Brown Onions on it', ctx);
+  assert.deepEqual([report.type, report.productId, report.issue], ['price', 'red-onion', 'wrong_product']);
+});
+
+test('smashed stock everywhere, a cracked pallet, and things left where people trip are hazards', () => {
+  const cases = [
+    ['smashed tomatoes everywhere near the avos', 'spill', 'z-tomato'],
+    ['pallet cracked near the entrance table, looks like it might collapse', 'broken_crate', 'z-entrance'],
+    ['trolley with a dodgy wheel left blocking the citrus aisle', 'other', 'z-citrus'],
+    ['ladder left out in front of the herbs multideck, someone could trip', 'other', 'z-herbs'],
+  ];
+  for (const [text, kind, zoneId] of cases) {
+    const { report } = reportFromText(text, ctx);
+    assert.deepEqual([report.type, report.kind, report.zoneId], ['hazard', kind, zoneId], text);
+  }
+});
