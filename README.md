@@ -42,9 +42,11 @@ data is used.
 - An account that is a site admin, to install the app and create a service
   project, and that has Jira Service Management access as an agent, to open
   the queue and edit request types.
-- Rovo is optional. Only Try it 3 needs it. A quick check: once the app is
-  installed, the zone panel on the floor page shows an **Ask Produce Floor**
-  button only when Rovo is on for the app. See [Rovo](#rovo).
+- Rovo is optional. Only Try it 3 needs it. The free Codegeist development
+  site (`forge site provision`) has Rovo on; a standard Cloud trial may not.
+  A quick check: once the app is installed, the zone panel on the floor page
+  shows an **Ask Produce Floor** button only when Rovo is on for the app. See
+  [Rovo](#rovo).
 - Nothing else. The app makes no LLM calls of its own, reaches no hosts
   outside Atlassian, and does not need Confluence.
 
@@ -273,8 +275,10 @@ kept."
 
 ## Rovo
 
-Atlassian lists Rovo for apps on Standard, Premium and Enterprise plans, so a
-site on the Free plan may not have it. An organization admin turns Rovo on
+The free Codegeist development site from `forge site provision` comes with
+Rovo, so the agent works there with no set-up. Elsewhere, Atlassian lists Rovo
+for apps on Standard, Premium and Enterprise plans, so a site on the Free plan
+may not have it. An organization admin turns Rovo on
 for apps in Atlassian Administration under **AI and Rovo > Access**.
 Atlassian's page
 [Manage Rovo access](https://support.atlassian.com/organization-administration/docs/manage-rovo-access/)
