@@ -51,24 +51,42 @@ export function reportFromPanel(value, ctx) {
 // leaking last so "leaking punnets" stays damage. A tag or label alone is a
 // price problem only when nothing is said to be damaged ("mouldy, best before
 // on the label is today" is damage). "Out of the chiller" says where stock was
-// taken from, not that the shelf is empty.
-const DAMAGE = /\b(damaged?|bruised?|bruising|mould|mouldy|mold|moldy|rot|rotten|rotting|soft|wilted|wilting|slimy|squashed|crushed|split|leaking|leaky|gone off|went off)\b/;
+// taken from, not that the shelf is empty. Stock squashed on the floor is a
+// spill to clean up first. "Gone" on its own is an empty shelf; gone soft,
+// limp or off is damage.
+const SOON = /\b(overripe|over-ripe|over ripe|squishy|mushy|limp|wrinkly|wrinkled|shrivell?ed|sprouting|sprouted|yellowing|browning|(going|gone|turning|turned) (brown|black|yellow)|near (its |their |the )?date|(hit|hits|reached|on) (its|their|the) date|date (is )?(today|tomorrow)|best before|use by)\b/;
+const DAMAGE = new RegExp(`\\b(damaged?|bruised?|bruising|mould|mouldy|mold|moldy|rot|rotten|rotting|soft|wilted|wilting|slimy|squashed|crushed|split|leaking|leaky|gone off|went off|blemish\\w*|marked up|cosmetic)\\b|${SOON.source}`);
+const GONE_BAD = /\b(gone|going|went|turned|turning) (off|soft|bad|limp|mushy|brown|black|yellow|mouldy|moldy|rotten|slimy|wrinkly|squishy)\b/;
+const GAP = /\b(gap|gaps|empty|bare|out of stock|no stock|sold out|run out|ran out|none left|nothing left|no more|all gone|facings?|restock)\b|\bout of (?!(date|the|a|an|this|that|these|those|its|our|my|your|their)\b)[a-z]|\bno (more )?([a-z-]+ ){1,4}left\b/;
+const ON_THE_FLOOR = /\b(squashed|smashed|crushed|dropped|splattered|burst)\b[^.;]*\b(floor|ground)\b|\b(crates?|pallets?)\b[^.;]*\b(broken|broke|collapsed|smashed|split|fell|fallen|toppled)\b|\b(broken|collapsed|toppled)\b[^.;]*\b(crates?|pallets?)\b|\b(sticking out|blocking the (aisle|walkway)|loose (shelf|bracket|tile|board|panel|cable|wire)|sharp (edge|corner))\b/;
 const TYPE_WORDS = [
   ['hazard', /\b(spill|spilt|spilled|slip|slippery|puddle|broken crate|broken glass|glass|hazard|trip hazard|wet floor|floor is wet|floor's wet)\b|\b(water|leak\w*|drip\w*)\b[^.;]*\bfloor\b/],
+  ['hazard', ON_THE_FLOOR],
   ['price', { test: (t) => /\b(price|priced|pricing|scans?|scanned|scanning|overcharged)\b/.test(t) || (/\b(tag|tags|label|labels|ticket|ticketed)\b/.test(t) && !DAMAGE.test(t)) }],
-  ['gap', /\b(gap|gaps|empty|out of stock|no stock|sold out|run out|ran out|none left|nothing left|no more|all gone|facings?)\b|\bout of (?!(date|the|a|an|this|that|these|those|its|our|my|your|their)\b)[a-z]/],
+  ['gap', { test: (t) => !GONE_BAD.test(t) && (GAP.test(t) || (/\bgone\b/.test(t) && !DAMAGE.test(t))) }],
   ['damaged', DAMAGE],
   ['hazard', /\b(wet|leak|drip|dripping|water on the floor)\b/],
 ];
 
 // "Off" alone is where it was taken from ("off the shelf"); gone off is C.
-// Light bruising is A, though bruising on its own is B.
+// Light bruising is A, though bruising on its own is B. Marks only on the
+// skin, or "fine inside", are A whatever else is said.
 const GRADE_WORDS = [
   ['C', /\b(mould|mouldy|mold|moldy|rot|rotten|rotting|slimy|leaking|unsellable|(gone|went|going|goes|smells?|smelling|turned) off)\b/],
-  ['A', /\b(light|minor|slight)(ly)? (bruis\w*|marks?|marked|scuff\w*|blemish\w*)\b/],
-  ['B', /\b(soft|wilted|wilting|bruised|bruising|split|marked|near date|tired)\b/],
-  ['A', /\b(cosmetic|scuffed|minor|slight)\b/],
+  ['A', /\b(light|lightly|minor|slight|slightly|a bit of|a little) (bruis\w*|marks?|marked|scuff\w*|blemish\w*)\b/],
+  ['A', /\b(cosmetic|fine (inside|to eat|underneath)|on the skin|skin only)\b/],
+  ['B', /\b(soft|wilted|wilting|bruised|bruising|split|marked|tired)\b/],
+  ['B', SOON],
+  ['A', /\b(scuffed|minor|slight|blemish\w*)\b/],
 ];
+
+// What the floor calls things, on top of the product's own name.
+const NICKNAMES = {
+  strawberry: ['strawb'], raspberry: ['rasp'], avocado: ['avo'], banana: ['nana'],
+  'roma-tomato': ['roma'], 'truss-tomato': ['truss', 'truss tom'], 'cherry-tomato': ['cherry tom'],
+  cucumber: ['cuc', 'cuke', 'lebo'], 'cripps-pink': ['pink lady', 'pink ladies'], pumpkin: ['butternut'],
+  kiwifruit: ['kiwi'], broccoli: ['brocolli', 'brocoli'], potato: ['spud'], 'spring-onion': ['shallot'],
+};
 
 const singular = (w) => w.replace(/(ies)$/, 'y').replace(/(oes)$/, 'o').replace(/([^s])s$/, '$1');
 
@@ -81,20 +99,40 @@ function productTerms(product) {
   const last = words[words.length - 1];
   if (!['apples', 'pears', 'tomatoes', 'onions', 'potatoes', 'lettuce', 'leaves', 'mix', 'quarter'].includes(last)) terms.add(last);
   for (const t of [...terms]) terms.add(singular(t));
+  for (const t of NICKNAMES[product.id] ?? []) terms.add(t);
   return [...terms].filter((t) => t.length >= 3);
+}
+
+/** Every product named in the text, with where its longest term ends. */
+function productsNamed(text, products) {
+  const t = ` ${text.toLowerCase().replace(/[^a-z0-9.\s-]/g, ' ').replace(/\s+/g, ' ')} `;
+  const found = [];
+  for (const p of products) {
+    let best = null;
+    for (const term of productTerms(p)) {
+      const m = new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(es|s)?\\b`).exec(t);
+      if (m && (!best || term.length > best.len)) best = { product: p, len: term.length, after: t.slice(m.index + m[0].length) };
+    }
+    if (best) found.push(best);
+  }
+  return found;
 }
 
 /** Longest product term found in the text wins. */
 export function findProduct(text, products) {
-  const t = ` ${text.toLowerCase().replace(/[^a-z0-9.\s-]/g, ' ').replace(/\s+/g, ' ')} `;
-  let best = null;
-  for (const p of products) {
-    for (const term of productTerms(p)) {
-      const re = new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(es|s)?\\b`);
-      if (re.test(t) && (!best || term.length > best.len)) best = { product: p, len: term.length };
-    }
-  }
-  return best?.product;
+  return productsNamed(text, products).reduce((a, b) => (!a || b.len > a.len ? b : a), null)?.product;
+}
+
+/**
+ * On a price report naming two products, the one whose tag it is ("the
+ * spring onion tag", "the nectarine one") is not the shelf it sits on.
+ * @returns {{product?: object, two: boolean}}
+ */
+function priceProduct(text, products) {
+  const named = productsNamed(text, products);
+  const shelf = named.filter((n) => !/^\s*(s\s+)?(tag|label|ticket|sign|one)\b/.test(n.after));
+  const pick = (shelf.length && named.length > 1 ? shelf : named).reduce((a, b) => (!a || b.len > a.len ? b : a), null);
+  return { product: pick?.product, two: named.length > 1 && shelf.length < named.length };
 }
 
 // Words people use for a zone, most specific first: "salad veg" and "bagged
@@ -104,10 +142,10 @@ const ZONE_WORDS = [
   ['z-leafy', /\b(leafy|lettuces?|greens|salad veg(etables)?|multideck a|bays? [123])\b/],
   ['z-prepacked', /\b(pre-?packed|bagged salads?|salad bags?|cut fruit|multideck c|bays? [789])\b/],
   ['z-herbs', /\b(herbs?|salad leaves|salads?|multideck b|bays? [456])\b/],
-  ['z-tomato', /\b(tomato(es)?|avocados?|avos?)\b/],
-  ['z-berries', /\b(berry|berries|cherries|punnet (chiller|fridge|cooler))\b/],
-  ['z-citrus', /\b(citrus|kiwi(fruit)?)\b/],
-  ['z-tropical', /\b(tropical|bananas?)\b/],
+  ['z-tomato', /\b(tomato(es)?|toms|avocados?|avos?)\b/],
+  ['z-berries', /\b(berry|berries|cherries|strawbs|punnet (chiller|fridge|cooler))\b/],
+  ['z-citrus', /\b(citrus|kiwi(fruit)?s?)\b/],
+  ['z-tropical', /\b(tropical|bananas?|nanas)\b/],
   ['z-apples', /\b(apples?|pears?|fruit run)\b/],
   ['z-ground', /\b(potato(es)?|onions?|pumpkins?|spuds|bulk bins?)\b/],
   ['z-entrance', /\b(entrance|seasonal|front table|stone fruit)\b/],
@@ -128,8 +166,11 @@ const COUNT_WORDS = /^(each|ea|x|pcs|pieces|bunch|bunches|punnets?|bags?|packs?)
  */
 function readQty(t, unit) {
   // Pack sizes in product names ("250 g") are not quantities; nor are bay or
-  // aisle numbers, or times of day. "1,500" is one number, "1/2" a half.
+  // aisle numbers, or times of day. "1,500" is one number, "1/2" a half,
+  // "x4" four of them, "half a kilo" 0.5 kg.
   const clean = t
+    .replace(/\bhalf an? (kilo|kg|kilogram)s?\b/g, ' 0.5 kg ')
+    .replace(/\bx\s?(\d+)\b|\b(\d+)\s?x\b/g, (_, a, b) => ` ${a ?? b} each `)
     .replace(/\b\d+\s*g\b/g, ' ')
     .replace(/\b(bays?|aisle|row|multideck)\s+\d+/g, ' ')
     .replace(/\b\d{1,2}(:\d\d)?\s*(am|pm)\b|\b\d{1,2}:\d\d\b/g, ' ')
@@ -169,7 +210,8 @@ export function reportFromText(text, ctx) {
   /** @type {any} */
   const report = {};
   report.type = TYPE_WORDS.find(([, re]) => re.test(t))?.[0];
-  const product = findProduct(t, ctx.products);
+  const onPrice = report.type === 'price' ? priceProduct(t, ctx.products) : null;
+  const product = onPrice ? onPrice.product : findProduct(t, ctx.products);
   if (product && report.type !== 'hazard') report.productId = product.id;
   const zoneId = ZONE_WORDS.find(([id, re]) => re.test(t) && ctx.zones.some((z) => z.id === id))?.[0];
   report.zoneId = product && report.type !== 'hazard' ? product.zoneId : (zoneId ?? product?.zoneId);
@@ -197,14 +239,14 @@ export function reportFromText(text, ctx) {
   if (report.type === 'price') {
     report.issue = /\b(missing|no (price|tag|label|ticket)|without a (price|tag|label))\b/.test(t)
       ? 'missing'
-      : /\bwrong (product|item|name)\b/.test(t)
+      : onPrice.two || /\bwrong (product|item|name|tag|label|ticket)\b|\b(tag|label|ticket) for (another|a different|the other)\b/.test(t)
         ? 'wrong_product'
         : 'wrong_price';
   }
   if (report.type === 'hazard') {
-    report.kind = /\b(crate|pallet)\b/.test(t)
+    report.kind = /\b(crates?|pallets?)\b/.test(t)
       ? 'broken_crate'
-      : /\b(spill|spilt|spilled|smashed|split open)\b/.test(t)
+      : /\b(spill|spilt|spilled|smashed|split open|squashed|crushed|splattered|burst)\b/.test(t)
         ? 'spill'
         : /\b(wet|water|leak|leaking|drip|dripping|puddle|mist)\b/.test(t)
           ? 'wet_floor'

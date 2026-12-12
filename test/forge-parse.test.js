@@ -292,3 +292,81 @@ test('halves, times of day and thousands are read as people mean them', () => {
   assert.match(big.missing.join(), /over the 200 kg/);
   assert.deepEqual(read('1/2 punnet strawberries mouldy').missing, ['how many (a whole number)']);
 });
+
+// Staff shorthand, from the scored set in eval/reports.json (npm run eval).
+
+test('what the floor calls things names the product', () => {
+  const said = {
+    'strawbs mouldy': 'strawberry', 'rasps leaking': 'raspberry', 'avos overripe': 'avocado', 'nanas going brown': 'banana',
+    'romas soft': 'roma-tomato', 'truss toms empty': 'truss-tomato', '2 punnets cherry toms with mould': 'cherry-tomato',
+    'lebanese cucs gone': 'cucumber', 'pink ladies bruised': 'cripps-pink', 'butternut has a mouldy cut': 'pumpkin',
+    'kiwis a bit squishy': 'kiwifruit', 'brocolli yellowing': 'broccoli', 'spuds sprouting': 'potato',
+  };
+  for (const [text, id] of Object.entries(said)) assert.equal(findProduct(text, ctx.products)?.id, id, text);
+});
+
+test('going-off words are damage, with the grade they suggest', () => {
+  const cases = [
+    ['avos overripe and squishy, about 10 in the tray', 'avocado', 10, 'B'],
+    ['nanas going brown, probably 5 kilos worth', 'banana', 5, 'B'],
+    ['celery gone limp, 3 of them', 'celery', 3, 'B'],
+    ['brocolli yellowing on the florets, around 3 kilos', 'broccoli', 3, 'B'],
+    ['salad mix bags hit their date tomorrow, 8 left', 'salad-bag', 8, 'B'],
+    ['oranges have blemishes on the skin, looks bad but fine to eat, 2 kg', 'orange', 2, 'A'],
+    ['bananas are marked up on the skin but fine inside, just cosmetic', 'banana', undefined, 'A'],
+    ['pink ladies got a bit of bruising on the skin, half a kilo', 'cripps-pink', 0.5, 'A'],
+    ['strawbs mouldy berry fridge x4', 'strawberry', 4, 'C'],
+  ];
+  for (const [text, id, qty, grade] of cases) {
+    const { report } = reportFromText(text, ctx);
+    assert.deepEqual([report.type, report.productId, report.qty, report.grade], ['damaged', id, qty, grade], text);
+  }
+});
+
+test('"gone" on its own is an empty shelf; gone soft or off is damage', () => {
+  assert.equal(reportFromText('lebanese cucs gone, can someone grab more from the coolroom', ctx).report.type, 'gap');
+  assert.equal(reportFromText('no flat leaf parsley left on the multideck', ctx).report.type, 'gap');
+  for (const text of ['celery gone limp', 'strawberries all gone mouldy', 'strawberries gone off']) {
+    assert.equal(reportFromText(text, ctx).report.type, 'damaged', text);
+  }
+});
+
+test('stock squashed on the floor is a spill to clean up, not a damage report', () => {
+  const cases = [
+    ['squashed tomatoes all over the floor by the toms', 'z-tomato'],
+    ['someone dropped a punnet of cherries, squashed all over the floor by the berry fridge', 'z-berries'],
+    ['juice bottle smashed on the floor next to the citrus', 'z-citrus'],
+  ];
+  for (const [text, zoneId] of cases) {
+    const { report, missing } = reportFromText(text, ctx);
+    assert.deepEqual([report.type, report.kind, report.zoneId, missing], ['hazard', 'spill', zoneId, []], text);
+  }
+  assert.deepEqual(reportFromText('squashed fruit on the floor, can someone come with a broom', ctx).missing, ['which zone']);
+  assert.equal(reportFromText('6 punnets of strawberries squashed in the tray', ctx).report.type, 'damaged');
+});
+
+test('broken crates and pallets, and things sticking out, are hazards', () => {
+  const cases = [
+    ['crate of potatoes has broken and spuds are everywhere', 'broken_crate', 'z-ground'],
+    ["pallet's collapsed at the entrance table", 'broken_crate', 'z-entrance'],
+    ['loose shelf bracket sticking out at the apples', 'other', 'z-apples'],
+  ];
+  for (const [text, kind, zoneId] of cases) {
+    const { report } = reportFromText(text, ctx);
+    assert.deepEqual([report.type, report.kind, report.zoneId], ['hazard', kind, zoneId], text);
+  }
+});
+
+test('a tag for another product is the wrong product, on the shelf it sits on', () => {
+  const cases = [
+    ['mixed salad leaves has the spring onion tag on it', 'salad-leaves', 'wrong_product'],
+    ['cos lettuce has the iceberg tag stuck on it', 'cos', 'wrong_product'],
+    ['peaches shelf label is actually the nectarine one', 'peach', 'wrong_product'],
+    ['avo tag says $1.50 but should be $2.50', 'avocado', 'wrong_price'],
+    ['butternut sign says $2.99/kg but its scanning at $3.99', 'pumpkin', 'wrong_price'],
+  ];
+  for (const [text, id, issue] of cases) {
+    const { report } = reportFromText(text, ctx);
+    assert.deepEqual([report.type, report.productId, report.issue], ['price', id, issue], text);
+  }
+});
