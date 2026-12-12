@@ -139,7 +139,9 @@ lead on shift, and the note on the Jira request says so.
 
 ### 1. Report a problem from the portal
 
-About 5 minutes.
+About 5 minutes. Times are the demo store's local time (Sydney), so who has a
+report and when it is due depend on when you try it. Overnight in Sydney
+(daytime in the US and Europe) only the night fill is on, or nobody.
 
 1. Open the **Customer portal** link from the set-up box. The portal page has
    your project's name and lists the request types. Choose **Report a floor
@@ -156,7 +158,8 @@ About 5 minutes.
    **Send**.
 3. On the floor page press **Open queue** and open the new request (for
    example PF-1). If the fields are still empty, refresh the page after a few
-   seconds. You should see:
+   seconds. Jira runs the app in the background, so when Jira is busy it can
+   take a little longer. You should see:
    - Priority **High**. The app's P1 to P4 map to Highest, High, Medium and
      Low.
    - Labels `pf-damaged`, `pf-strawberry` and `pf-zone-berries`.
@@ -166,9 +169,6 @@ About 5 minutes.
    - A reply to the reporter such as "Thanks. Liam has this and will sort it
      by 21:40."
    - An assignee only if you put yourself on the roster under that name.
-
-   Times are the demo store's local time (Sydney). Who has it depends on the
-   roster at that time.
 4. Reload the floor page. You should see **Open items** up by one, **At risk
    today** up by $14.88, and the request in the **Chilled Berries & Cherries**
    zone. If strawberries are already on **Markdown today**, At risk today goes
