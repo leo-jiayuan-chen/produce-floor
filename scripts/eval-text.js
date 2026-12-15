@@ -1,10 +1,11 @@
 // How well the app reads a floor report typed as a sentence (Rovo chat, or a
 // portal request without the panel). Each report comes with an answer key:
 // what a supervisor would take from the sentence alone. Every set was written
-// from the product list without looking at the parser. eval/dev.json and
-// eval/dev2.json were used to fix the parser's word lists (dev2 was the first
-// held-out set, scored once and then used); eval/holdout.json was written
-// after that and scored only once the fixes were in. It is the number to quote.
+// from the product list without looking at the parser. eval/dev*.json were
+// used to fix the parser's word lists: dev2 and dev3 were each a held-out set
+// first, scored once and then used; dev4 is said aloud to a chat assistant
+// (numbers as words, voice-typing slips). eval/holdout.json was written after
+// that and scored only once the fixes were in. It is the number to quote.
 //
 //   node scripts/eval-text.js                   every set
 //   node scripts/eval-text.js eval/holdout.json one set
@@ -100,4 +101,4 @@ function run(file) {
 }
 
 const files = process.argv.slice(2).filter((a) => !a.startsWith('--'));
-for (const file of files.length ? files : ['eval/dev.json', 'eval/dev2.json', 'eval/holdout.json']) run(file);
+for (const file of files.length ? files : ['eval/dev.json', 'eval/dev2.json', 'eval/dev3.json', 'eval/dev4.json', 'eval/holdout.json']) run(file);

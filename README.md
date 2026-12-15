@@ -348,12 +348,15 @@ is in [PRIVACY.md](PRIVACY.md).
 - `npm run build` bundles the two Custom UI pages into `static/*/dist`; then
   `forge deploy` and `forge install` as usual.
 - `npm run eval` scores how the app reads a report typed as a sentence (Rovo
-  chat, or a portal request without the panel). Each set is staff-style
-  reports written from the product list, blind to the code, with an answer
-  key. Two sets were used to fix the word lists. The third,
-  `eval/holdout.json`, was scored once, after the fixes: 54 of 60 read right
-  (6 of them by asking only for what the sentence left out), 4 asked for
-  something the sentence had said, and 2 had a field read wrong.
+  chat, or a portal request without the panel). Each set is about 60
+  staff-style reports written from the product list, blind to the code, with
+  an answer key; one is said aloud to a chat assistant, with numbers as
+  words. Four sets were used to fix the word lists. The fifth,
+  `eval/holdout.json`, was written after that and scored once, after the
+  fixes: 56 of 60 read right (7 of them by asking only for what the sentence
+  left out), 2 asked for something the sentence had said, and 2 had a field
+  read wrong. All four misses were hazards; damaged stock, empty shelves and
+  price tags were 48 of 48.
 - `node scripts/demo.js` prints the demo store, this morning's markdown list,
   how three sample reports are triaged and last week's shrink.
 - `src/domain/` holds the rules as plain functions with no Forge imports:

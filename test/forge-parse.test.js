@@ -417,3 +417,83 @@ test('smashed stock everywhere, a cracked pallet, and things left where people t
     assert.deepEqual([report.type, report.kind, report.zoneId], ['hazard', kind, zoneId], text);
   }
 });
+
+test('amounts said as words: "three punnets", "a dozen", "a couple of bunches", "about a kilo"', () => {
+  const cases = [
+    ['hey got three punnets of strawbs gone mouldy', 'strawberry', 3],
+    ['um the hass avos, about a dozen of them are really soft', 'avocado', 12],
+    ['half a dozen lemons have gone mouldy', 'lemon', 6],
+    ['spring onions a couple of bunches are slimy at the bottom', 'spring-onion', 2],
+    ['yellow peaches about a kilo are overripe', 'peach', 1],
+    ['twenty five punnets of blueberries leaking', 'blueberry', 25],
+    ['celery one is all bendy and floppy', 'celery', 1],
+  ];
+  for (const [text, id, qty] of cases) {
+    const { report } = reportFromText(text, ctx);
+    assert.deepEqual([report.type, report.productId, report.qty], ['damaged', id, qty], text);
+  }
+  // "This one" and "the big one" point at something; they are not a count.
+  assert.equal(reportFromText('this one is mouldy, the strawbs', ctx).report.qty, undefined);
+  assert.equal(reportFromRequest({ text: 'valencias are gone off the table, one space empty' }, ctx).report.facingsEmpty, 1);
+});
+
+test('nicknames, the name without its last word, and one typo in a long name', () => {
+  const cases = [
+    ['three kensington prides with black rot spots', 'mango'],
+    ['two punnets of rasberries are mouldy, chuck them', 'raspberry'],
+    ['pachkam pears a bit soft, 3 kg', 'packham'],
+    ['sweet spuds have gone soft with mould at the ends, 2kg', 'sweet-potato'],
+    ['the royal gals have bruising on the skin, 2 kg, fine to eat', 'gala'],
+    ['six lebs gone soft, 1 kg', 'cucumber'],
+  ];
+  for (const [text, id] of cases) assert.equal(reportFromText(text, ctx).report.productId, id, text);
+  // A short name is never stretched to fit: "peachy" is not "peach".
+  assert.equal(findProduct('the front table looks peachy now', ctx.products)?.id, undefined);
+});
+
+test('"english spinach" names one product, so its tag is not a wrong-product tag', () => {
+  const { report } = reportFromText('english spinach tag says 9.50 a bunch, think it\'s wrong', ctx);
+  assert.deepEqual([report.type, report.productId, report.issue], ['price', 'spinach', 'wrong_price']);
+});
+
+test('the tag is for the product after "is for"; "X tag" alone is weaker', () => {
+  const cases = [
+    ['the tag under the romas is for truss tomatoes', 'roma-tomato'],
+    ['truss tomatoes tag is actually for the romas', 'truss-tomato'],
+    ['mixed salad leaves has the spring onion tag on it', 'salad-leaves'],
+  ];
+  for (const [text, id] of cases) {
+    const { report } = reportFromText(text, ctx);
+    assert.deepEqual([report.type, report.productId, report.issue], ['price', id, 'wrong_product'], text);
+  }
+});
+
+test('gone off the table is sold out; dents, scuffs and "just looks bad" are cosmetic; really ripe is markdown', () => {
+  assert.equal(reportFromText('valencias are gone off the table', ctx).report.type, 'gap');
+  const cases = [
+    ['butternut has a big dent and scuff marks, just looks bad, 2 kg', 'pumpkin', 'A'],
+    ['one watermelon quarter has a dent in it', 'watermelon', 'A'],
+    ['Bananas are going really ripe, roughly 5 kg', 'banana', 'B'],
+    ['avos, 10 of them, probably markdown', 'avocado', 'B'],
+    ['two watermelon quarters smell fermented', 'watermelon', 'C'],
+    ['two watermelon quarters are past their date today', 'watermelon', 'B'],
+  ];
+  for (const [text, id, grade] of cases) {
+    const { report } = reportFromText(text, ctx);
+    assert.deepEqual([report.type, report.productId, report.grade], ['damaged', id, grade], text);
+  }
+});
+
+test('dropped stock is a spill, a crushed punnet is damage, pallet wrap is not a broken crate', () => {
+  const cases = [
+    ['someone dropped a tray of cherry toms near the avos, squashed all over', 'hazard', 'spill'],
+    ['one punnet of blueberries got crushed and is leaking juice everywhere', 'damaged', undefined],
+    ['loose pallet wrap trailing across the aisle, trip hazard', 'hazard', 'other'],
+    ['crate of potatoes has broken and spuds are everywhere', 'hazard', 'broken_crate'],
+    ['light cover is hanging down over the berries', 'hazard', 'other'],
+  ];
+  for (const [text, type, kind] of cases) {
+    const { report } = reportFromText(text, ctx);
+    assert.deepEqual([report.type, report.kind], [type, kind], text);
+  }
+});

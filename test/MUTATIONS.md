@@ -530,3 +530,46 @@ now shows `lateText` and `longestOverdue` and links an unassigned request
 type to `/settings/request-types/unassigned`. The page has no unit tests;
 the link was opened by hand on one-atlas-gvub and lands on the Unassigned
 request types list.
+
+## Round 5 (reading typed reports)
+
+12/16. Rows 294-317 change the third round of fixes to how a typed report
+is read (`parse.js`): amounts said as words, a name inside a longer name,
+one typo in a long name, which product a wrong tag belongs to, "gone off the
+table", cosmetic and markdown words, and which hazards count as a broken
+crate or a spill. Same method as rounds 2-4, `forge-parse` tests only. 18 of
+24 were killed on the first run. 303, 308, 309, 310, 311 and 316 each got a
+test and were killed on the second run. The test for 303 found a real bug:
+"peaches" was cut to "peache", so "peachy" was one typo from yellow
+peaches; the plural rule now drops "es" after ch, sh, x and ss. Two rules
+that no test or scored set needed were removed instead of tested: "pear" as
+a nickname for Packham (a store with two kinds of pear would get it wrong),
+and a "pallet wrap" exception the hazard-kind change already covers. The
+whole suite is 416 tests.
+
+| # | File | Mutation | Change | Killed by | Result |
+|---|------|----------|--------|-----------|--------|
+| 294 | `forge/parse.js` | Amounts said as words not read | `wordsToDigits(…)` dropped from `readQty` | amounts said as words: "three punnets", "a dozen", "a couple of bunches", "about a kilo" | killed (1 failing) |
+| 295 | `forge/parse.js` | Facings said as words not read | `wordsToDigits(t)` → `t` in the facings match | amounts said as words: "three punnets", "a dozen", "a couple of bunches", "about a kilo" | killed (1 failing) |
+| 296 | `forge/parse.js` | "This one" read as a count | the guard before "one" dropped | amounts said as words: "three punnets", "a dozen", "a couple of bunches", "about a kilo" | killed (1 failing) |
+| 297 | `forge/parse.js` | "A dozen" not read | dozen line deleted | amounts said as words: "three punnets", "a dozen", "a couple of bunches", "about a kilo" | killed (1 failing) |
+| 298 | `forge/parse.js` | "A couple of" not read | couple line deleted | amounts said as words: "three punnets", "a dozen", "a couple of bunches", "about a kilo" | killed (1 failing) |
+| 299 | `forge/parse.js` | "A kilo", "a punnet" not read | "a" + unit line deleted | amounts said as words: "three punnets", "a dozen", "a couple of bunches", "about a kilo" | killed (1 failing) |
+| 300 | `forge/parse.js` | "Twenty five" read as 20 | ones after a tens word ignored | amounts said as words: "three punnets", "a dozen", "a couple of bunches", "about a kilo" | killed (1 failing) |
+| 301 | `forge/parse.js` | A name inside a longer one counts too | overlap filter dropped ("english spinach" also names the spinach bag) | "english spinach" names one product, so its tag is not a wrong-product tag | killed (1 failing) |
+| 302 | `forge/parse.js` | No typo allowed | `nearlyNamed` fallback deleted | nicknames, the name without its last word, and one typo in a long name | killed (1 failing) |
+| 303 | `forge/parse.js` | Typo allowed in short names | `if (term.length < 6) continue;` deleted | nicknames, the name without its last word, and one typo in a long name | killed (1 failing) |
+| 304 | `forge/parse.js` | Name without its last word not used | `words.slice(0, 2)` term deleted | nicknames, the name without its last word, and one typo in a long name | killed (1 failing) |
+| 305 | `forge/parse.js` | "Is for X" not read as the tag's product | `for` and the optional article dropped from the plain words | the tag is for the product after "is for"; "X tag" alone is weaker | killed (1 failing) |
+| 306 | `forge/parse.js` | "X tag" never moves off the shelf | the second filter deleted | a tag for another product is the wrong product, on the shelf it sits on | killed (1 failing) |
+| 307 | `forge/parse.js` | "Gone off the table" read as gone bad | `OFF` → `'off'` | amounts said as words: "three punnets", "a dozen", "a couple of bunches", "about a kilo" (+1 more) | killed (2 failing) |
+| 308 | `forge/parse.js` | "Really ripe" not damage | removed from `SOON` | gone off the table is sold out; dents, scuffs and "just looks bad" are cosmetic; really ripe is markdown | killed (1 failing) |
+| 309 | `forge/parse.js` | "Probably markdown" not damage | removed from `SOON` | gone off the table is sold out; dents, scuffs and "just looks bad" are cosmetic; really ripe is markdown | killed (1 failing) |
+| 310 | `forge/parse.js` | Fermented or stinking not grade C | removed from the C words | gone off the table is sold out; dents, scuffs and "just looks bad" are cosmetic; really ripe is markdown | killed (1 failing) |
+| 311 | `forge/parse.js` | Dents, scratches, "looks bad" not cosmetic | removed from the last A words | gone off the table is sold out; dents, scuffs and "just looks bad" are cosmetic; really ripe is markdown | killed (1 failing) |
+| 312 | `forge/parse.js` | Any crate or pallet is a broken crate | `BROKEN_CRATE.test(t) …` → any crate or pallet word | dropped stock is a spill, a crushed punnet is damage, pallet wrap is not a broken crate | killed (1 failing) |
+| 313 | `forge/parse.js` | Crushed stock "everywhere" is a spill | `everywhere` added after squashed/crushed/burst | dropped stock is a spill, a crushed punnet is damage, pallet wrap is not a broken crate | killed (1 failing) |
+| 314 | `forge/parse.js` | Dropped stock "all over" not a spill | `all over` dropped | dropped stock is a spill, a crushed punnet is damage, pallet wrap is not a broken crate | killed (1 failing) |
+| 315 | `forge/parse.js` | Something hanging down not a hazard | `hanging (down, off, loose)` dropped | dropped stock is a spill, a crushed punnet is damage, pallet wrap is not a broken crate | killed (1 failing) |
+| 316 | `forge/parse.js` | "Lebs" not cucumbers | `leb` nickname dropped | nicknames, the name without its last word, and one typo in a long name | killed (1 failing) |
+| 317 | `forge/parse.js` | "Sweet spuds" read as potatoes | `sweet spud` nickname dropped | nicknames, the name without its last word, and one typo in a long name | killed (1 failing) |

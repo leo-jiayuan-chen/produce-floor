@@ -54,11 +54,18 @@ export function reportFromPanel(value, ctx) {
 // taken from, not that the shelf is empty. Stock squashed on the floor is a
 // spill to clean up first. "Gone" on its own is an empty shelf; gone soft,
 // limp or off is damage.
-const SOON = /\b(overripe|over-ripe|over ripe|ripe as|squishy|mushy|limp|floppy|rubbery|bendy|wilty|wrinkly|wrinkled|shrivell?ed|sprouting|sprouted|yellowing|browning|(going|gone|turning|turned) (brown|black|yellow)|going past it|near (its |their |the )?date|(hit|hits|reached|on) (its|their|the) date|(on )?(today|tomorrow)'?s date|date (is )?(today|tomorrow)|best before|use by|(need|needs|needing|to be) (marking|marked) down|flag(ged)? for markdown)\b/;
-const DAMAGE = new RegExp(`\\b(damaged?|bruised?|bruising|mould|mouldy|mold|moldy|rot|rotten|rotting|soft|wilted|wilting|slimy|squashed|crushed|split|leaking|leaky|weeping|gone off|went off|blemish\\w*|marked up|marks on|(black|brown|dark) spots|cosmetic)\\b|${SOON.source}`);
-const GONE_BAD = /\b(gone|going|went|turned|turning) (off|soft|bad|limp|mushy|brown|black|yellow|mouldy|moldy|rotten|slimy|wrinkly|squishy)\b/;
+// "Gone off the table" is sold out, not gone bad.
+const OFF = String.raw`off(?! the (table|shelf|shelves|stand|display|rack|bench)\b)`;
+const SOON = /\b(overripe|over-ripe|over ripe|ripe as|(really|very|too|super|so|going|getting) ripe|squishy|mushy|limp|floppy|rubbery|bendy|wilty|wrinkly|wrinkled|shrivell?ed|sprouting|sprouted|yellowing|browning|(going|gone|turning|turned) (brown|black|yellow)|going past it|near (its |their |the )?date|(hit|hits|reached|on|past) (its|their|the) date|(on )?(today|tomorrow)'?s date|date (is )?(today|tomorrow)|best before|use by|(need|needs|needing|to be) (marking|marked) down|flag(ged)? for markdown|(probably|for|to|needs?) markdown|mark (it|them|em|these|those) down)\b/;
+const DAMAGE = new RegExp(`\\b(damaged?|bruised?|bruising|mould|mouldy|mold|moldy|rot|rotten|rotting|soft|wilted|wilting|slimy|squashed|crushed|split|leaking|leaky|weeping|ferment\\w*|(gone|went) ${OFF}|blemish\\w*|marked up|marks on|(black|brown|dark) spots|cosmetic|dent(s|ed)?|scuff\\w*|scratch(es|ed)?|misshapen|looks? (bad|ugly|rough))\\b|${SOON.source}`);
+const GONE_BAD = new RegExp(`\\b(gone|going|went|turned|turning) (${OFF}|soft|bad|limp|mushy|brown|black|yellow|mouldy|moldy|rotten|slimy|wrinkly|squishy)\\b`);
 const GAP = /\b(gap|gaps|empty|bare|out of stock|no stock|sold out|run out|ran out|none left|nothing left|no more|all gone|facings?|restock)\b|\bout of (?!(date|the|a|an|this|that|these|those|its|our|my|your|their)\b)[a-z]|\bno (more )?([a-z-]+ ){1,4}(left|on the (shelf|shelves|display|table|stand|multideck))\b/;
-const ON_THE_FLOOR = /\b(squashed|smashed|crushed|dropped|splattered|burst)\b[^.;]*\b(floor|ground|everywhere)\b|\b(crates?|pallets?)\b[^.;]*\b(broken|broke|collapsed?|collapsing|cracked|smashed|split|fell|fallen|toppl\w*|falling apart)\b|\b(broken|collapsed|cracked|toppled)\b[^.;]*\b(crates?|pallets?)\b|\b(sticking out|blocking (the )?([a-z]+ ){0,2}(aisle|walkway|way)|loose (shelf|bracket|tile|board|panel|cable|wire)|sharp (edge|corner)|(could|might|will|gonna) trip|trip(ping)? (over|on)|tripping)\b/;
+// A crate or pallet counts as broken only when something says so ("pallet
+// wrap across the aisle" is a trip hazard). Stock someone dropped is a spill
+// wherever it ended up; squashed or crushed stock only once it is on the floor
+// ("crushed and leaking juice everywhere" is still a damaged punnet).
+const BROKEN_CRATE = /\b(crates?|pallets?)\b[^.;]*\b(broken|broke|collapsed?|collapsing|cracked|smashed|split|fell|fallen|toppl\w*|falling apart)\b|\b(broken|collapsed|cracked|toppled)\b[^.;]*\b(crates?|pallets?)\b/;
+const ON_THE_FLOOR = new RegExp(`\\b(dropped|smashed|splattered)\\b[^.;]*\\b(floor|ground|everywhere|all over)\\b|\\b(squashed|crushed|burst)\\b[^.;]*\\b(floor|ground)\\b|${BROKEN_CRATE.source}|\\b(sticking out|blocking (the )?([a-z]+ ){0,2}(aisle|walkway|way)|loose (shelf|bracket|tile|board|panel|cable|wire)|sharp (edge|corner)|(could|might|will|gonna) trip|trip(ping)? (over|on)|tripping|hanging (down|off|loose)|exposed (wire|cable)s?)\\b`);
 const TYPE_WORDS = [
   ['hazard', /\b(spill|spilt|spilled|slip|slippery|puddle|broken crate|broken glass|glass|hazard|trip hazard|wet floor|floor is wet|floor's wet)\b|\b(water|leak\w*|drip\w*)\b[^.;]*\bfloor\b/],
   ['hazard', ON_THE_FLOOR],
@@ -72,24 +79,24 @@ const TYPE_WORDS = [
 // Light bruising is A, though bruising on its own is B. Marks only on the
 // skin, or "fine inside", are A whatever else is said.
 const GRADE_WORDS = [
-  ['C', /\b(mould|mouldy|mold|moldy|rot|rotten|rotting|slimy|leaking|weeping|unsellable|(gone|went|going|goes|smells?|smelling|turned) off)\b/],
+  ['C', /\b(mould|mouldy|mold|moldy|rot|rotten|rotting|slimy|leaking|weeping|unsellable|ferment\w*|stinks?|stinking|(gone|went|going|goes|smells?|smelling|turned) off)\b/],
   ['A', /\b(light|lightly|minor|slight|slightly|a bit of|a little|a few) (bruis\w*|marks?|marked|scuff\w*|blemish\w*)\b/],
   ['A', /\b(cosmetic|fine (inside|to eat|underneath)|nothing wrong (inside|with)|on the skin|skin only|just ugly|ugly)\b/],
   ['B', /\b(soft|wilted|wilting|bruised|bruising|split|marked|tired)\b/],
   ['B', SOON],
-  ['A', /\b(scuffed|minor|slight|blemish\w*)\b/],
+  ['A', /\b(scuff\w*|minor|slight|blemish\w*|dent(s|ed)?|scratch(es|ed)?|misshapen|looks? (bad|ugly|rough))\b/],
 ];
 
 // What the floor calls things, on top of the product's own name.
 const NICKNAMES = {
   strawberry: ['strawb'], raspberry: ['rasp'], avocado: ['avo'], banana: ['nana'],
   'roma-tomato': ['roma'], 'truss-tomato': ['truss', 'truss tom'], 'cherry-tomato': ['cherry tom'],
-  cucumber: ['cuc', 'cuke', 'lebo'], 'cripps-pink': ['pink lady', 'pink ladies'], pumpkin: ['butternut'],
+  cucumber: ['cuc', 'cuke', 'lebo', 'leb'], 'cripps-pink': ['pink lady', 'pink ladies'], pumpkin: ['butternut'],
   kiwifruit: ['kiwi'], broccoli: ['brocolli', 'brocoli'], potato: ['spud'], 'spring-onion': ['shallot'],
-  capsicum: ['cap', 'capsicum'], orange: ['valencia'], 'sweet-potato': ['kumara'], 'bok-choy': ['pak choy'],
+  capsicum: ['cap', 'capsicum'], orange: ['valencia'], 'sweet-potato': ['kumara', 'sweet spud'], 'bok-choy': ['pak choy'],
 };
 
-const singular = (w) => w.replace(/(ies)$/, 'y').replace(/(oes)$/, 'o').replace(/([^s])s$/, '$1');
+const singular = (w) => w.replace(/(ies)$/, 'y').replace(/(oes)$/, 'o').replace(/(ch|sh|x|ss)es$/, '$1').replace(/([^s])s$/, '$1');
 
 /** Words a shopper or team member might use for a product. */
 function productTerms(product) {
@@ -97,6 +104,8 @@ function productTerms(product) {
   const terms = new Set([name, product.id.replace(/-/g, ' ')]);
   const words = name.split(' ');
   if (words.length > 1) terms.add(words.slice(-2).join(' '));
+  // "Kensington prides", "royal galas": the name without its last word.
+  if (words.length > 2) terms.add(words.slice(0, 2).join(' '));
   const last = words[words.length - 1];
   if (!['apples', 'pears', 'tomatoes', 'onions', 'potatoes', 'lettuce', 'leaves', 'mix', 'quarter'].includes(last)) terms.add(last);
   for (const t of [...terms]) terms.add(singular(t));
@@ -104,7 +113,12 @@ function productTerms(product) {
   return [...terms].filter((t) => t.length >= 3);
 }
 
-/** Every product named in the text, with where its longest term ends. */
+/**
+ * Every product named in the text, with the text before and after its longest
+ * term. A term inside a longer one for another product does not count ("english
+ * spinach" names one product, not the spinach bag too). With no exact name, one
+ * typo is forgiven in a term of six letters or more ("rasberries", "pachkam").
+ */
 function productsNamed(text, products) {
   const t = ` ${text.toLowerCase().replace(/[^a-z0-9.\s-]/g, ' ').replace(/\s+/g, ' ')} `;
   const found = [];
@@ -112,11 +126,47 @@ function productsNamed(text, products) {
     let best = null;
     for (const term of productTerms(p)) {
       const m = new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(es|s)?\\b`).exec(t);
-      if (m && (!best || term.length > best.len)) best = { product: p, len: term.length, before: t.slice(0, m.index), after: t.slice(m.index + m[0].length) };
+      if (m && (!best || term.length > best.len)) best = { product: p, len: term.length, start: m.index, end: m.index + m[0].length };
     }
     if (best) found.push(best);
   }
-  return found;
+  const named = found.filter((a) => !found.some((b) => b !== a && b.len > a.len && b.start <= a.start && a.end <= b.end));
+  if (!named.length) named.push(...nearlyNamed(t, products));
+  return named.map(({ product, len, start, end }) => ({ product, len, before: t.slice(0, start), after: t.slice(end) }));
+}
+
+/** Restricted edit distance at most 1 (one letter added, dropped, changed or swapped). */
+function oneTypo(a, b) {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i += 1;
+  if (a.length === b.length) {
+    return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+  }
+  return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+}
+
+/** Products named with one typo, compared word span by word span. */
+function nearlyNamed(t, products) {
+  const tokens = [];
+  for (const m of t.matchAll(/[a-z-]+/g)) tokens.push({ w: m[0], start: m.index, end: m.index + m[0].length });
+  const found = [];
+  for (const p of products) {
+    for (const term of productTerms(p)) {
+      if (term.length < 6) continue;
+      const k = term.split(' ').length;
+      for (let i = 0; i + k <= tokens.length; i += 1) {
+        const span = tokens.slice(i, i + k).map((x) => x.w).join(' ');
+        if ([span, span.replace(/(es|s)$/, '')].some((s) => s.length >= 6 && oneTypo(s, term))) {
+          found.push({ product: p, len: term.length, start: tokens[i].start, end: tokens[i + k - 1].end });
+          break;
+        }
+      }
+    }
+  }
+  // One product per typo: the longest term wins.
+  return found.length ? [found.reduce((a, b) => (b.len > a.len ? b : a))] : [];
 }
 
 /** Longest product term found in the text wins. */
@@ -125,16 +175,21 @@ export function findProduct(text, products) {
 }
 
 /**
- * On a price report naming two products, the one whose tag it is ("the
- * spring onion tag", "the nectarine one", "the tag says brown onions") is not
- * the shelf it sits on.
+ * On a price report naming two products, the one whose tag it is is not the
+ * shelf it sits on. "The tag says brown onions" or "is for truss tomatoes"
+ * says so plainly; "the spring onion tag" or "the nectarine one" usually does,
+ * but "truss tomatoes tag is for the romas" is the truss shelf's tag.
  * @returns {{product?: object, two: boolean}}
  */
 function priceProduct(text, products) {
   const named = productsNamed(text, products);
-  const shelf = named.filter((n) => !/^\s*(s\s+)?(tag|label|ticket|sign|one)\b/.test(n.after) && !/\b(says|reads|shows|labell?ed|marked as)\s*$/.test(n.before));
-  const pick = (shelf.length && named.length > 1 ? shelf : named).reduce((a, b) => (!a || b.len > a.len ? b : a), null);
-  return { product: pick?.product, two: named.length > 1 && shelf.length < named.length };
+  const plainly = (n) => /\b(for|says|reads|shows|labell?ed|marked as|belongs to)( the| a| an)?\s*$/.test(n.before);
+  const likely = (n) => /^\s*(s\s+)?(tag|label|ticket|sign|one)\b/.test(n.after);
+  let shelf = named.filter((n) => !plainly(n));
+  if (shelf.length > 1 && shelf.some((n) => !likely(n))) shelf = shelf.filter((n) => !likely(n));
+  if (named.length < 2 || !shelf.length) shelf = named;
+  const pick = shelf.reduce((a, b) => (!a || b.len > a.len ? b : a), null);
+  return { product: pick?.product, two: named.length > 1 && named.some((n) => plainly(n) || likely(n)) };
 }
 
 // Words people use for a zone, most specific first: "salad veg" and "bagged
@@ -154,6 +209,26 @@ const ZONE_WORDS = [
   ['z-markdown', /\b(markdown|yellow stickers?|reduced shelf)\b/],
 ];
 
+const SMALL = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+const TENS = { twenty: 20, thirty: 30, forty: 40, fifty: 50 };
+
+/**
+ * Numbers said as words, as digits: "three punnets", "a dozen", "a couple of
+ * bunches", "a kilo", "twenty five". "One" after "this", "the big" and the like
+ * is a pronoun, not a count; "a" counts only before a unit ("a punnet", not "a
+ * tray").
+ */
+function wordsToDigits(t) {
+  return t
+    .replace(/\bhalf an? dozen\b/g, ' 6 ')
+    .replace(/\b(an?|one) dozen\b|\bdozen\b/g, ' 12 ')
+    .replace(/\b(an? )?couple( of)?\b/g, ' 2 ')
+    .replace(/\b(an?) (punnet|bag|bunch|kilo|kilogram|kg|head)\b/g, ' 1 $2')
+    .replace(new RegExp(`\\b(${Object.keys(TENS).join('|')})(?:[ -](${SMALL.slice(1, 10).join('|')}))?\\b`, 'g'), (_, tens, one) => ` ${TENS[tens] + (one ? SMALL.indexOf(one) : 0)} `)
+    .replace(new RegExp(`\\b(${SMALL.filter((w) => w !== 'one').join('|')})\\b`, 'g'), (w) => ` ${SMALL.indexOf(w)} `)
+    .replace(/(?<!\b(this|that|the|which|any|every|each|no|another|other|a)\s+(?:[a-z]+\s+)?)\bone\b/g, ' 1 ');
+}
+
 /** "6 punnets", "2.5 kg", "4 items". */
 const amount = (qty, unit) => (unit === 'each' ? `${formatNumber(qty)} items` : formatQty(qty, unit));
 
@@ -170,8 +245,7 @@ function readQty(t, unit) {
   // Pack sizes in product names ("250 g") are not quantities; nor are bay or
   // aisle numbers, or times of day. "1,500" is one number, "1/2" a half,
   // "x4" four of them, "half a kilo" 0.5 kg.
-  const clean = t
-    .replace(/\bhalf an? (kilo|kg|kilogram)s?\b/g, ' 0.5 kg ')
+  const clean = wordsToDigits(t.replace(/\bhalf an? (kilo|kg|kilogram)s?\b/g, ' 0.5 kg '))
     .replace(/\bx\s?(\d+)\b|\b(\d+)\s?x\b/g, (_, a, b) => ` ${a ?? b} each `)
     .replace(/\b\d+\s*g\b/g, ' ')
     .replace(/\b(bays?|aisle|row|multideck)\s+\d+/g, ' ')
@@ -237,7 +311,7 @@ export function reportFromText(text, ctx) {
     said = q.said;
   }
   if (report.type === 'gap') {
-    const f = /(\d+)\s*(facings?|spots?|slots?)\b/.exec(t);
+    const f = /(\d+)\s*(facings?|spots?|slots?|spaces?)\b/.exec(wordsToDigits(t));
     if (f) report.facingsEmpty = Number(f[1]);
   }
   if (report.type === 'price') {
@@ -248,7 +322,7 @@ export function reportFromText(text, ctx) {
         : 'wrong_price';
   }
   if (report.type === 'hazard') {
-    report.kind = /\b(crates?|pallets?)\b/.test(t)
+    report.kind = BROKEN_CRATE.test(t) || /\bbroken (crates?|pallets?)\b/.test(t)
       ? 'broken_crate'
       : /\b(spill|spilt|spilled|smashed|split open|squashed|crushed|splattered|burst)\b/.test(t)
         ? 'spill'
