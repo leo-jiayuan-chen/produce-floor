@@ -337,8 +337,19 @@ is in [PRIVACY.md](PRIVACY.md).
   ones from a project that was connected before.
 - Five of the seven actions are also exposed as MCP tools (`rovo:mcp`): the
   markdown list, shrink report, shift handover, zone status and recording a
-  decision. Checking and raising a report stay in Rovo chat. An external MCP
-  client may need a site admin to turn the app's tools on first.
+  decision. Checking and raising a report stay in Rovo chat. To connect an
+  outside MCP client:
+  1. A site admin opens admin.atlassian.com > the site > Connected apps >
+     Produce Floor and presses **Enable tools** ("Expose tools to
+     MCP-compatible apps").
+  2. Point the client at
+     `https://mcp.atlassian.com/forge/59b3e92b-2148-4148-80f9-745e60c6decb`
+     (Streamable HTTP). It signs in with Atlassian OAuth: pick the site and
+     press Accept.
+  3. `tools/list` shows `get-markdown-list`, `get-shrink-report`,
+     `get-shift-handover`, `get-zone-status` and `record-decision`. Each call
+     runs as the signed-in user, so it can only do what they could do on
+     the floor page.
 
 ## For developers
 
