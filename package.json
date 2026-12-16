@@ -14,7 +14,7 @@
     "eval": "node scripts/eval-text.js",
     "build": "node scripts/build-ui.js"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "dependencies": {
     "@forge/api": "^8.5.1",
     "@forge/kvs": "^2.1.3",
