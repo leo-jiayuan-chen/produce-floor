@@ -340,7 +340,7 @@ function renderSetup() {
     <div class="pj">
       <div class="pj-name">${icon('i-list')}<span>Floor reports</span><b>${esc(p.name)}</b><span class="pj-key">${esc(p.key)}</span></div>
       <div class="pj-acts">
-        <button type="button" class="btn btn-primary" data-act="queue">Open queue</button>
+        <button type="button" class="btn" data-act="queue">Open queue</button>
         <label class="pj-me"><span>I'm on the roster as</span><select data-act="linkMe">${staffOptions}</select></label>
         <button type="button" class="btn" data-act="toggleSetup"${off}>${UI.setupOpen ? 'Close' : 'Change project'}</button>
         ${reset}
@@ -423,8 +423,8 @@ function decisionButtons(list, attrs) {
 
 function itemRow(i) {
   const amount = !i.cents ? ''
-    : i.heldBack ? `<b>${money(i.cents)}</b><span class="k">not counted</span>`
-      : `<b>${money(i.cents)}</b><span class="k">${i.type === 'gap' ? 'lost sales' : 'stock'}</span>`;
+    : i.heldBack ? `<b>${money(i.cents)}</b><span class="k k-held">not counted</span>`
+      : `<b>${money(i.cents)}</b>${i.type === 'gap' ? '<span class="k">lost sales</span>' : ''}`;
   const key = i.issueKey
     ? `<button type="button" class="it-key lnk" data-act="issue" data-key="${esc(i.issueKey)}">${esc(i.issueKey)}</button>`
     : `<span class="it-key">${esc(i.key)}</span>`;
@@ -466,7 +466,7 @@ function renderPanel(id) {
   const total = D.kpis.atRisk.cents, share = total ? Math.round((100 * z.cents) / total) : 0;
   $('#panel').innerHTML = `
     <div class="pn-head st-${z.risk}">
-      <div><div class="pn-code">${esc(z.code)} · ${esc(z.fixtureName)}</div><h2>${esc(z.name)}</h2></div>
+      <div><h2>${esc(z.name)}</h2></div>
       ${stateTag(z.risk)}
     </div>
     <div class="pn-stats">
@@ -492,7 +492,7 @@ function renderMarkdown() {
       const a = ACTION[first?.key] ?? { cls: 'stk-dump', icon: 'i-arrow' };
       const w = REASON[r.reason] ?? REASON.near_expiry;
       return `<div class="md-row">
-        <span class="md-prod"><b>${esc(r.productName)}</b><span>${esc(ZONE(r.zone).name)}<span class="q"> · ${esc(r.qty)}</span></span></span>
+        <span class="md-prod"><b>${esc(r.productName)}</b><span>${esc(ZONE(r.zone).pin)}<span class="q"> · ${esc(r.qty)}</span></span></span>
         <span class="md-qty">${esc(r.qty)}</span>
         <span class="md-act">${first ? `<button type="button" class="stk ${a.cls}" data-act="batch" data-batch="${esc(r.batchId)}" data-decision="${esc(first.key)}">${icon(a.icon)}${esc(first.label)}</button>` : ''}${r.decisions.slice(1).map((d) => `<button type="button" class="alt" data-act="batch" data-batch="${esc(r.batchId)}" data-decision="${esc(d.key)}">${esc(d.label)}</button>`).join('')}</span>
         <span class="md-why"><span class="why ${w.cls}">${icon(w.icon)}${w.label}</span><span class="why-n">${esc(reasonNote(r))}</span></span>
@@ -522,7 +522,7 @@ function renderShrink() {
       <div><span>Lost sales</span><b>${s.lostSales.now.text}</b>${change(s.lostSales)}</div>
       <div><span>Recovered</span><b>${s.recovered.text}</b></div>
     </div>
-    <div class="sh-vs">Against ${esc(s.comparedWith)}: shrink ${s.shrinkAtCost.before.text}, lost sales ${s.lostSales.before.text}</div>
+    <div class="sh-vs">Against ${esc(s.comparedWith)}: shrink <b>${s.shrinkAtCost.before.text}</b>, lost sales <b>${s.lostSales.before.text}</b></div>
     <h3 class="card-s">Where it went</h3>
     <ul class="bars">${s.byZone.map((z) => `<li>
       <span class="bar-l" title="${esc(z.zone)}">${esc(shortZone(z.zone))}</span>
@@ -555,7 +555,7 @@ function renderHandover() {
     ${h.waitingForDelivery.length ? `<h3 class="card-s">Waiting for delivery</h3><ul class="ho-list">${h.waitingForDelivery.map((x) => `<li><b>${esc(x.product)}</b> · ${esc(x.ref)}${x.expected ? ` · next delivery ${esc(x.expected)}` : ''}</li>`).join('')}</ul>` : ''}
     <h3 class="card-s">On shift</h3>
     <ul class="ho-staff">${onShift || '<li><b>Nobody on shift</b></li>'}</ul>
-    ${UI.rovo ? `<div class="card-f"><button type="button" class="btn" data-act="askHandover">${icon('i-chat')}Write it up in ${esc(APP_NAME)}</button></div>` : ''}`;
+    ${UI.rovo ? `<div class="card-f"><button type="button" class="btn btn-primary" data-act="askHandover">${icon('i-chat')}Write it up in ${esc(APP_NAME)}</button></div>` : ''}`;
 }
 
 /* ---------- isometric floor renderer ---------- */

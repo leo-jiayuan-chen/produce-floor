@@ -9,20 +9,21 @@ body{margin:0;background:var(--surface);color:var(--text);font:16px/24px var(--f
 .sprite{position:absolute;width:0;height:0;overflow:hidden}
 [hidden]{display:none!important}
 .ic{width:20px;height:20px;flex:none}
-.pf{display:flex;flex-direction:column;gap:18px;padding:4px 2px 12px;max-width:640px}
+.pf{display:flex;flex-direction:column;gap:18px;padding:4px 2px 12px;max-width:none}
 .pf.is-loading{opacity:.6;pointer-events:none}
 .need{font-weight:600;color:var(--text)}
 .need:empty{display:none}
 .f{margin:0;padding:0;border:0;min-width:0;display:flex;flex-direction:column;gap:8px}
-.f legend,.f label{padding:0;font-size:14px;line-height:20px;font-weight:600;color:var(--text-subtle)}
+.f legend,.f label{padding:0;font-size:15px;line-height:20px;font-weight:600;color:var(--text)}
 .f legend{margin-bottom:8px}
 .types,.opts{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
 @media (min-width:480px){.types{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (min-width:720px){.opts{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}}
 .opt{display:flex;align-items:center;gap:10px;min-height:52px;width:100%;padding:10px 14px;border:2px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);font:600 16px/22px var(--font);text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .opt:hover{background:var(--sunken)}
 .opt:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .opt span{flex:1;min-width:0}
-.opt em{font-style:normal;font-size:13px;font-weight:600;color:var(--text-subtle)}
+.opt em{font-style:normal;font-size:14px;font-weight:600;color:var(--text-subtle)}
 .opt.on{border-color:var(--brand);background:var(--brand-bg);color:var(--brand-text)}
 .opt.on em{color:var(--brand-text)}
 select,input{width:100%;min-height:48px;padding:0 12px;border:2px solid var(--border-bold);border-radius:8px;background:var(--surface);color:var(--text);font:16px/24px var(--font);min-width:0}
@@ -35,5 +36,6 @@ select:disabled{background:var(--sunken);color:var(--text-subtle)}
 .step-b{flex:none;width:52px;height:48px;border:0;border-radius:8px;background:var(--neutral);color:var(--text);font:600 24px/1 var(--font);cursor:pointer}
 .step-b:hover{background:var(--neutral-hover)}
 .unit{flex:none;min-width:56px;font-weight:600;color:var(--text-subtle)}
+.unit:empty{display:none}
 .err{color:var(--danger-text);font-weight:600}
 .err:empty{display:none}
