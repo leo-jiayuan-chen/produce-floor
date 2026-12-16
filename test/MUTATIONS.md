@@ -107,7 +107,7 @@ chunking, the Rovo actions, the read models (`views.js`), decisions
 locks and storage, the resolvers and the Jira REST helpers. Each change was
 applied on its own and the tests run with it in place, then the file was
 restored, as in round 1. The first run used the suite as it stood at
-13675e5; every row that survived it and mattered got a test, and a second
+2113e64; every row that survived it and mattered got a test, and a second
 run with the new tests confirmed the kill. Only the `forge-*` test files
 import `src/forge`, so the first run used them alone from row 115 on, and
 the second run throughout; the verdicts are the same as with the full suite,
